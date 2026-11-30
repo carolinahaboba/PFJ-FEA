@@ -26,6 +26,25 @@ def read_stl(path):
     return np.array(v, dtype=float)
 
 
+def write_ascii_stl(src, dst, solid="solid"):
+    """Copy any STL (binary or ASCII) to an ASCII STL (what Sculpt reads)."""
+    v = read_stl(src).reshape(-1, 3, 3)
+    n = np.cross(v[:, 1] - v[:, 0], v[:, 2] - v[:, 0])
+    ln = np.linalg.norm(n, axis=1)
+    n = n / np.where(ln > 0, ln, 1.0)[:, None]
+    out = ["solid %s" % solid]
+    for t, nn in zip(v, n):
+        out.append("  facet normal %.7e %.7e %.7e" % tuple(nn))
+        out.append("    outer loop")
+        for p in t:
+            out.append("      vertex %.7e %.7e %.7e" % tuple(p))
+        out.append("    endloop")
+        out.append("  endfacet")
+    out.append("endsolid %s" % solid)
+    with open(dst, "w") as f:
+        f.write("\n".join(out) + "\n")
+
+
 def stl_points(path):
     """Unique vertices, sorted like MATLAB's stlread (which merges duplicates)."""
     return np.unique(read_stl(path), axis=0)

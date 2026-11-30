@@ -161,21 +161,31 @@ SCULPT_DIATOM = """  diatoms
 
 
 def write_sculpt_inputs(cfg, stem, overwrite=False):
-    """femur_####.i + .diatom pointing directly at the segmentation STLs (no Cubit)."""
+    """femur_####.i + .diatom + ASCII copies of the bone/cartilage STLs (Sculpt cannot read
+    binary STL; Cubit used to write these copies as <name>_Volume_1/2.stl). No Cubit needed.
+    An .i file made by Cubit is kept unless overwrite=True."""
+    from .io import write_ascii_stl
     name = "%s_%s" % (stem, cfg["id"])
     d = cfg["case_dir"]
     i_path = os.path.join(d, name + ".i")
     if os.path.exists(i_path) and not overwrite:
-        print("  using existing %s" % os.path.basename(i_path))
-        return
+        if "PFJ-FEA" not in open(i_path).read():
+            print("  using existing (Cubit) %s" % os.path.basename(i_path))
+            return
     f = cfg["files"]
     bone, cart = ((f["femur_bone_stl"], f["femur_cart_stl"]) if stem == "femur"
                   else (f["patella_bone_stl"], f["patella_cart_stl"]))
+    vols = []
+    for k, src in enumerate((bone, cart), start=1):
+        dst = "%s_Volume_%d.stl" % (name, k)
+        write_ascii_stl(src, os.path.join(d, dst), solid=dst[:-4])
+        vols.append(dst)
     with open(i_path, "w") as fh:
         fh.write(SCULPT_I % {"cell": float(cfg["sculpt"]["cell_size"]), "name": name})
     with open(os.path.join(d, name + ".diatom"), "w") as fh:
-        fh.write(SCULPT_DIATOM % (os.path.relpath(bone, d), os.path.relpath(cart, d)))
-    print("  wrote %s.i and %s.diatom (bone = material 1, cartilage = material 2)" % (name, name))
+        fh.write(SCULPT_DIATOM % tuple(vols))
+    print("  wrote %s.i, %s.diatom, %s (bone) and %s (cartilage, ASCII STL)"
+          % (name, name, vols[0], vols[1]))
 
 
 def cmd_sculpt(case, a):
