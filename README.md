@@ -62,7 +62,8 @@ or per case in `pfj_case.yaml` under `abaqus: command:`).
 See [docs/WORKFLOW.md](docs/WORKFLOW.md) for the new step-by-step SOP,
 [docs/AUTOMATION_RULES.md](docs/AUTOMATION_RULES.md) for how every GUI click was turned into a
 rule, [docs/RESULTS_DEFINITIONS.md](docs/RESULTS_DEFINITIONS.md) for the result definitions
-and [docs/MATLAB_PORT_NOTES.md](docs/MATLAB_PORT_NOTES.md) for ST.m details.
+[docs/MATLAB_PORT_NOTES.md](docs/MATLAB_PORT_NOTES.md) for ST.m details and
+[docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) for known Abaqus errors and their fixes.
 
 ## Patient data
 

@@ -165,7 +165,12 @@ then `python -m pfj all <case> --variants HandMatch --cpus 18` and
 * **Sculpt hangs after an ERROR** – Ctrl + C (or close the window), then
   `taskkill /F /IM psculpt.exe /IM sculpt.exe /IM mpiexec.exe`
 * **"Point folder … not found"** – the message lists the folders it sees; rename the folder.
-* **Abaqus error** – send `pfj_out\NoTTO\Job-####.msg` and `.dat`.
+* **Abaqus error "Surface …CARTILAGEART … contains complex intersections and/or
+  discontinuous normals"** – the cartilage mesh has pinched spots at its rim. Run
+  `python -m pfj fixsurface <case>` then `python -m pfj run <case>`. Why and what it changes:
+  `docs\TROUBLESHOOTING.md`.
+* **Other Abaqus error** – send `pfj_out\NoTTO\Job-####.msg` and `.dat`.
 * Anything else – screenshot of the last lines of the Command Prompt.
 
-Details: `README.md`, `docs\WORKFLOW.md`, `docs\RESULTS_DEFINITIONS.md`.
+Details: `README.md`, `docs\WORKFLOW.md`, `docs\RESULTS_DEFINITIONS.md`,
+`docs\TROUBLESHOOTING.md`.

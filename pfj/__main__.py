@@ -8,6 +8,8 @@
   softtissue   only the ST.m replacement (soft_tissue_####.inp + plane_####.inp)
   cae      (optional) Job-####.inp -> model-####.cae to look at it in Abaqus/CAE
   report   tables + figures from existing CSV folders (e.g. older patients), see --help
+  fixsurface  troubleshooting: Abaqus "...CARTILAGEART ... complex intersections and/or
+           discontinuous normals" error -> rebuild with the articular surface repaired
   compare  hand-built model vs automated model:  compare <case> --manual "<folder or .odb>"
 
 Options
@@ -259,6 +261,21 @@ def _pick_odb(path):
             return odbs[int(k) - 1]
 
 
+def cmd_fixsurface(case, a):
+    """Troubleshooting for the Abaqus error
+      ***ERROR: Surface ASSEMBLY_FEMUR_1_CARTILAGEART specified under *CONTACT CLEARANCE
+      ASSIGNMENT or *CONTACT INITIALIZATION ASSIGNMENT ... contains complex intersections
+      and/or discontinuous normals.
+    Rebuilds the job with the cartilage articular surfaces cleaned (non-manifold edges and
+    vertices and sharp folds at the cartilage rim are left out of CARTILAGEART) and saves
+    the setting in pfj_case.yaml so later builds keep it. See docs/TROUBLESHOOTING.md."""
+    path = config.set_case_value(case, "mesh", "repair_articular", "true")
+    print("Articular surface repair switched on for this case (saved in %s)" % path)
+    for v in each_variant(case, a):
+        pipeline.build(v)
+    print("\nNow run the job again:  python -m pfj run <case>   (same --variants if you used them)")
+
+
 def cmd_compare(case, a):
     """Hand-built model (its .odb or its extraction CSVs) vs the automated model."""
     from . import compare
@@ -342,8 +359,9 @@ def cmd_cae(case, a):
 
 
 COMMANDS = {"build": cmd_build, "run": cmd_run, "post": cmd_post, "sculpt": cmd_sculpt,
-            "softtissue": cmd_softtissue, "cae": cmd_cae, "compare": cmd_compare}
-NEEDS_SIDE = {"build", "softtissue", "all"}
+            "softtissue": cmd_softtissue, "cae": cmd_cae, "compare": cmd_compare,
+            "fixsurface": cmd_fixsurface}
+NEEDS_SIDE = {"build", "softtissue", "all", "fixsurface"}
 
 
 def cmd_report(a):

@@ -62,9 +62,12 @@ def build_model(cfg):
                                 "patella_%s.inp/.e in the case folder (see docs/WORKFLOW.md, "
                                 "step 1)" % (cfg["id"], cfg["id"]))
     log("Meshes")
-    fem = mesh.load_part(f["femur_mesh"], "femur")
+    rep = bool(cfg.get("mesh", {}).get("repair_articular"))
+    if rep:
+        log("  articular surface repair ON (troubleshooting, see docs/TROUBLESHOOTING.md)")
+    fem = mesh.load_part(f["femur_mesh"], "femur", repair=rep)
     log("  " + fem.summary())
-    pat = mesh.load_part(f["patella_mesh"], "patella")
+    pat = mesh.load_part(f["patella_mesh"], "patella", repair=rep)
     log("  " + pat.summary())
 
     fem_mass = mass_properties(fem.mass_moments(m["rho_bone"], m["rho_cart"],
@@ -160,6 +163,10 @@ def write_report(cfg, model, path):
          % (cfg["soft_tissue"]["vi_source"], cfg["soft_tissue"]["vi_ap_shift"],
             cfg["soft_tissue"]["raise_muscle_new"]),
          "VI translated             : %s" % (cfg["soft_tissue"].get("vi_translate") or "no"),
+         "articular surface repair  : %s" % ("; ".join(
+             "%s removed %d faces" % (k, sum(model[k].surface_fixes.values()))
+             for k in ("femur", "patella")) if cfg.get("mesh", {}).get("repair_articular")
+             else "off"),
          "Insall-Salvati (ST.m)     : %.3f" % model["soft"]["insall_salvati"],
          "",
          "Femur   mass %.6g t   COM %s" % (fm[0], np.round(fm[1], 3)),

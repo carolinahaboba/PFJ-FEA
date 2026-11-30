@@ -41,6 +41,9 @@ DEFAULTS = {
         "axes": None,                  # {x: [..], y: [..]} use these axes directly (e.g. the
                                        # *Transform line of a hand-built model); z = x cross y
     },
+    "mesh": {
+        "repair_articular": False,     # troubleshooting: `python -m pfj fixsurface <case>` sets it
+    },
     "plane": {
         "gap": 0.0,                    # mm between plane and lowest femoral cartilage node
         "half_length": [80.0, 82.5],   # profile extent (mm) behind / in front of the cartilage centre
@@ -262,6 +265,28 @@ def variant_cfg(cfg, name):
     v["out_dir"] = os.path.join(cfg["out_root"], name)
     v["job"] = "Job-%s" % cfg["id"] if name == "NoTTO" else "Job-%s_%s" % (cfg["id"], name)
     return v
+
+
+def set_case_value(case_dir, section, key, value):
+    """Set `section: key: value` (top level) in pfj_case.yaml, keeping everything else."""
+    path = os.path.join(case_dir, CASE_FILE)
+    lines = open(path).read().splitlines() if os.path.exists(path) else []
+    top = [i for i, l in enumerate(lines) if re.match(r"^%s:\s*(#.*)?$" % re.escape(section), l)]
+    new = "  %s: %s" % (key, value)
+    if not top:
+        lines += ["%s:" % section, new]
+    else:
+        i = top[0] + 1
+        while i < len(lines) and (lines[i].startswith(" ") or not lines[i].strip()):
+            if re.match(r"^  %s:" % re.escape(key), lines[i]):
+                lines[i] = new
+                break
+            i += 1
+        else:
+            lines.insert(top[0] + 1, new)
+    with open(path, "w") as f:
+        f.write("\n".join(lines) + "\n")
+    return path
 
 
 def save_side(case_dir, side):
