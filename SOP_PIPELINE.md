@@ -48,8 +48,10 @@ git pull
 <case>\
   ..._FEM-B.stl  ..._FEM-C.stl  ..._PAT-B.stl  ..._PAT-C.stl  ..._TIB-B.stl
   TIBTUB\  INFPAT\  SUPPAT\  RF\   4 points each (one .fcsv per point, from 3D Slicer)
-  VM\  VL\                         2 points each (only used to double-check left/right)
 ```
+VM and VL points are **not needed** (only the VI is built, from the RF points). If old
+folders have them they are only used to warn if the left/right you type looks wrong.
+
 The patient name used for all files is taken from the STL names (the part before
 `_FEM-B`), e.g. `138904641170_FEM-B.stl` → `Job-138904641170`.
 

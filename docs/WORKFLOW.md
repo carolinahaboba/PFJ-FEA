@@ -6,8 +6,8 @@ All commands are run from the PFJ-FEA folder; `<case>` is the patient folder.
 * Scans + segmentations (`*_FEM-B.stl`, `*_FEM-C.stl`, `*_PAT-B.stl`, `*_PAT-C.stl`,
   `*_TIB-B.stl`) in one folder per patient.
 * 3D Slicer, T1 DUAL ECHO ONLY_W: one `.fcsv` per point in the sub-folders `TIBTUB`, `INFPAT`,
-  `SUPPAT`, `RF` (4 points each), `VM`, `VL` (2 points each). Without a `VI` folder the VI is
-  built from the RF points shifted 10 mm (current practice).
+  `SUPPAT`, `RF` (4 points each). Without a `VI` folder the VI is built from the RF points
+  shifted 10 mm (current practice). VM and VL points are no longer needed.
 
 ## 1. Mesh (Sculpt)
 In Cubit's Sculpt panel make `femur_####.i` and `patella_####.i` (SOP step 5: cell size 0.8,

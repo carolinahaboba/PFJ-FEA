@@ -34,7 +34,7 @@ The case folder is the patient folder you already use (nothing in it is renamed)
 ```
 1389 patient/
   ..._FEM-B.stl  ..._FEM-C.stl  ..._PAT-B.stl  ..._PAT-C.stl  ..._TIB-B.stl
-  RF/  INFPAT/  SUPPAT/  TIBTUB/  VM/  VL/      <- Slicer .fcsv points (VI/ optional)
+  RF/  INFPAT/  SUPPAT/  TIBTUB/                <- Slicer .fcsv points (VM/VL not needed)
   femur_1389.inp  patella_1389.inp             <- Cubit export, or femur_1389.e / patella_1389.e
 ```
 
