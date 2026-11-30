@@ -45,6 +45,9 @@ python -m pfj post  "D:\PFJ PATIENTS\1389 patient"    # CSVs + GIF + 15° window
 ```
 `python -m pfj all <case> <case> ...` does build + run + post for several patients in a row.
 
+`python -m pfj compare <case> --manual "<hand-built model folder>"` compares the automated model
+with a hand-built model of the same knee (curves, 15° bands, differences, correlation).
+
 **Always look at `pfj_out/qc_model.png` before running**: it shows the tendon, VI, MPFL wires,
 epicondyles, femur CSYS and tibial plane on the bones.
 

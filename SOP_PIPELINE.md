@@ -118,6 +118,28 @@ python -m pfj report "NoTTO=<csv folder>" "TTO=<csv folder>\TTO" --side R --pati
 
 ---
 
+## G. Compare with the hand-built model of the same patient
+After `run` (and ideally `post`) of the automated model:
+```
+python -m pfj compare <case> --manual "<folder of the hand-built model>"
+```
+`<folder of the hand-built model>` is the folder with the hand-built `.odb` (if there are
+several `.odb` it asks which one), or a folder with its old extraction CSVs
+(`peak_track.csv`, `grid_geometry.csv`, …). The `.odb` is only read. Both models go through
+the same extraction and the same result definitions, femur axes and colour scale.
+
+→ `<case>\pfj_out\compare\`
+* `compare_<patient>.txt` – summary: mean values, difference, % difference, RMS difference and
+  correlation r (0–90°) for force, area, mean / p95 / max pressure, CoP, and the 15° cell pressures
+* `compare_curves_<patient>.png` – curves vs flexion, Manual (grey) vs Auto (orange)
+* `compare_bands_<patient>.png` – 15° band bars side by side
+* `compare_bands_….csv`, `compare_cells_….csv`, `compare_summary_….csv` – the numbers
+* GIF and windows figure of both models on the same colour scale
+
+To re-make the comparison without re-extracting the hand-built `.odb`: add `--skip-extract`.
+
+---
+
 ## If something goes wrong
 * **Sculpt hangs after an ERROR** – Ctrl + C (or close the window), then
   `taskkill /F /IM psculpt.exe /IM sculpt.exe /IM mpiexec.exe`

@@ -8,6 +8,7 @@
   softtissue   only the ST.m replacement (soft_tissue_####.inp + plane_####.inp)
   cae      (optional) Job-####.inp -> model-####.cae to look at it in Abaqus/CAE
   report   tables + figures from existing CSV folders (e.g. older patients), see --help
+  compare  hand-built model vs automated model:  compare <case> --manual "<folder or .odb>"
 
 Options
   --side L|R            knee side (asked at the start if not given and not in pfj_case.yaml)
@@ -125,16 +126,26 @@ def cmd_run(case, a):
         _abaqus(v, args, v["out_dir"])
 
 
+def _extract(cfg, work_dir):
+    """Copy the extraction scripts into work_dir (which has pfj_config.py) and run them."""
+    for s in ["pfj_common.py", "inspect_contacts.py"] + POST_SCRIPTS:
+        shutil.copy(os.path.join(ABQ_DIR, "post", s), os.path.join(work_dir, s))
+    for s in POST_SCRIPTS:
+        _abaqus(cfg, ["python", s], work_dir)
+
+
+def _has_csvs(folder):
+    import glob
+    return bool(glob.glob(os.path.join(folder, "peak_track*.csv")))
+
+
 def cmd_post(case, a):
     from . import results
     folders, side, axes, last = {}, None, None, None
     for v in each_variant(case, a):
         out = v["out_dir"]
         if not a.skip_extract:
-            for s in ["pfj_common.py", "inspect_contacts.py"] + POST_SCRIPTS:
-                shutil.copy(os.path.join(ABQ_DIR, "post", s), os.path.join(out, s))
-            for s in POST_SCRIPTS:
-                _abaqus(v, ["python", s], out)
+            _extract(v, out)
         meta = json.load(open(os.path.join(out, "pfj_meta.json")))
         folders[v["variant"]] = os.path.join(out, "OUT")
         side, axes, last = meta["side"], meta["femur_axes"], v
@@ -204,6 +215,73 @@ def write_sculpt_inputs(cfg, stem, overwrite=False):
           % (name, name, vols[0], vols[1]))
 
 
+def _pick_odb(path):
+    import glob
+    if os.path.isfile(path):
+        return path
+    odbs = sorted(glob.glob(os.path.join(path, "*.odb")))
+    if not odbs:
+        return None
+    if len(odbs) == 1:
+        return odbs[0]
+    print("Several .odb files in %s:" % path)
+    for i, o in enumerate(odbs, 1):
+        print("  %d  %s" % (i, os.path.basename(o)))
+    while True:
+        k = input("Which one is the hand-built model? [1-%d]: " % len(odbs)).strip()
+        if k.isdigit() and 1 <= int(k) <= len(odbs):
+            return odbs[int(k) - 1]
+
+
+def cmd_compare(case, a):
+    """Hand-built model (its .odb or its extraction CSVs) vs the automated model."""
+    from . import compare
+    if not a.manual:
+        raise SystemExit('compare needs --manual "<folder with the hand-built .odb or its CSVs>"')
+    v = config.variant_cfg(config.load_case(case), variants_of(config.load_case(case),
+                                                                a.variants)[0])
+    meta_p = os.path.join(v["out_dir"], "pfj_meta.json")
+    if not os.path.exists(meta_p):
+        raise SystemExit("%s not found: run build / run for this case first" % meta_p)
+    meta = json.load(open(meta_p))
+    cmp_dir = os.path.join(v["out_root"], "compare")
+    os.makedirs(cmp_dir, exist_ok=True)
+
+    # automated model: CSVs from `post`, or extract them now
+    auto = os.path.join(v["out_dir"], "OUT")
+    if not _has_csvs(auto):
+        if not os.path.exists(os.path.join(v["out_dir"], v["job"] + ".odb")):
+            raise SystemExit("No results for the automated model: run  python -m pfj run  first")
+        _extract(v, v["out_dir"])
+
+    # hand-built model: CSV folder (as-is) or .odb (extracted with the same scripts/settings)
+    m = os.path.abspath(a.manual)
+    if os.path.isdir(m) and _has_csvs(m):
+        manual = m
+    elif os.path.isdir(os.path.join(m, "OUT")) and _has_csvs(os.path.join(m, "OUT")):
+        manual = os.path.join(m, "OUT")
+    else:
+        odb = _pick_odb(m)
+        if odb is None:
+            raise SystemExit("No .odb and no extraction CSVs (peak_track*.csv) in %s" % m)
+        manual = os.path.join(cmp_dir, "manual_OUT")
+        if a.skip_extract and _has_csvs(manual):
+            print("Using the hand-built CSVs extracted before:", manual)
+        else:
+            work = os.path.join(cmp_dir, "manual_extract")
+            os.makedirs(work, exist_ok=True)
+            print("Hand-built model:", odb, "(the .odb is only read, nothing is written next to it)")
+            pipeline.write_post_config(v, {"side": meta["side"]},
+                                       os.path.join(work, "pfj_config.py"),
+                                       odb=odb, out_dir=manual)
+            _extract(v, work)
+    print("Comparing  Manual = %s\n           Auto   = %s" % (manual, auto))
+    compare.compare(manual, auto, meta["side"], pipeline.patient_label(v), cmp_dir,
+                    femur_axes=meta["femur_axes"], pf_cutoff_mm=v["results"]["pf_cutoff_mm"],
+                    names=("Manual", "Auto"), group=v["results"]["group"],
+                    make_figures=v["results"]["figures"])
+
+
 def cmd_sculpt(case, a):
     cfg = config.load_case(case)
     sc = cfg["sculpt"]
@@ -227,7 +305,7 @@ def cmd_cae(case, a):
 
 
 COMMANDS = {"build": cmd_build, "run": cmd_run, "post": cmd_post, "sculpt": cmd_sculpt,
-            "softtissue": cmd_softtissue, "cae": cmd_cae}
+            "softtissue": cmd_softtissue, "cae": cmd_cae, "compare": cmd_compare}
 NEEDS_SIDE = {"build", "softtissue", "all"}
 
 
@@ -257,6 +335,7 @@ def main(argv=None):
                     help="sculpt: rewrite femur/patella .i + .diatom even if they exist")
     ap.add_argument("--skip-extract", action="store_true",
                     help="post: CSVs already exist in pfj_out/<variant>/OUT, only make results")
+    ap.add_argument("--manual", help="compare: folder (or .odb) of the hand-built model")
     ap.add_argument("--patient", help="report: patient label")
     ap.add_argument("--group", help="report: group label shown on the figures")
     ap.add_argument("--out", help="report: output folder")

@@ -114,12 +114,14 @@ def patient_label(cfg):
     return cfg["results"].get("patient_label") or "P-%s" % cfg["id"]
 
 
-def write_post_config(cfg, model, path):
+def write_post_config(cfg, model, path, odb=None, out_dir="OUT"):
+    """pfj_config.py for the extraction scripts. odb / out_dir: other paths (e.g. a
+    hand-built model, for `compare`)."""
     lateral = -landmarks.medial_dir(model["side"])
     txt = '''# -*- coding: utf-8 -*-
 """pfj_config.py -- written automatically by PFJ-FEA for case %(id)s. Edit if needed."""
 PATIENT_ID = "%(pid)s"
-ODB_PATH   = "%(job)s.odb"
+ODB_PATH   = %(odb)r
 KNEE_SIDE  = "%(side)s"
 PATELLA_INSTANCE = "PATELLA_1"
 PATELLA_SURFACE  = "CARTILAGEART"
@@ -134,8 +136,9 @@ STEPS      = ["squat"]
 CPRESS_KEY = None
 CPRESS_EPS = 0.0
 GRID       = 3
-OUT_DIR    = "OUT"
-''' % {"id": cfg["id"], "pid": patient_label(cfg), "job": cfg["job"],
+OUT_DIR    = %(out)r
+''' % {"id": cfg["id"], "pid": patient_label(cfg),
+       "odb": (odb or cfg["job"] + ".odb").replace("\\", "/"), "out": out_dir.replace("\\", "/"),
        "side": model["side"], "mlx": lateral[0], "mly": lateral[1],
        "mlz": lateral[2]}
     with open(path, "w") as f:
