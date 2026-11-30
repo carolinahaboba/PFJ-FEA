@@ -12,6 +12,7 @@
 Options
   --side L|R            knee side (asked at the start if not given and not in pfj_case.yaml)
   --variants NoTTO,TTO  model variants (default: the case file, normally NoTTO only)
+  --cpus 18             Abaqus CPUs (otherwise asked when run / all starts; Enter = 18)
 
 The knee side is always asked/confirmed at the very beginning and saved in the case's
 pfj_case.yaml, so it is asked only once per patient.
@@ -100,9 +101,24 @@ def cmd_softtissue(case, a):
         print("Wrote", p1, "and", p2)
 
 
+def ask_cpus(a):
+    """Number of CPUs for Abaqus, asked once at the start of run / all."""
+    if a.cpus:
+        return a.cpus
+    default = int(config.DEFAULTS["abaqus"]["cpus"])
+    while True:
+        ans = input("Number of CPUs for Abaqus [press Enter for %d]: " % default).strip()
+        if not ans:
+            return default
+        if ans.isdigit() and int(ans) > 0:
+            return int(ans)
+        print("  please type a whole number, e.g. 18")
+
+
 def cmd_run(case, a):
     for v in each_variant(case, a):
-        args = ["job=%s" % v["job"], "cpus=%d" % int(v["abaqus"]["cpus"]), "interactive",
+        cpus = a.cpus or int(v["abaqus"]["cpus"])
+        args = ["job=%s" % v["job"], "cpus=%d" % cpus, "interactive",
                 "ask_delete=OFF"]
         if v["abaqus"].get("double_precision"):
             args.append("double=both")
@@ -236,6 +252,7 @@ def main(argv=None):
     ap.add_argument("cases", nargs="+", help="case folder(s); for report: [VARIANT=]csv_folder")
     ap.add_argument("--side", choices=["L", "R", "l", "r"])
     ap.add_argument("--variants", help="comma separated, e.g. NoTTO,TTO")
+    ap.add_argument("--cpus", type=int, help="run/all: Abaqus CPUs (otherwise asked)")
     ap.add_argument("--new-sculpt-inputs", action="store_true",
                     help="sculpt: rewrite femur/patella .i + .diatom even if they exist")
     ap.add_argument("--skip-extract", action="store_true",
@@ -254,6 +271,9 @@ def main(argv=None):
     if a.command in NEEDS_SIDE:
         for case in a.cases:
             ask_side(case, a.side)
+    if a.command in ("run", "all"):                 # asked once, before anything runs
+        a.cpus = ask_cpus(a)
+        print("Abaqus will use %d CPUs" % a.cpus)
     for case in a.cases:
         for s in (["build", "run", "post"] if a.command == "all" else [a.command]):
             COMMANDS[s](case, a)

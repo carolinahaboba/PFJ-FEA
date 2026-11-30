@@ -50,12 +50,8 @@ git pull
   TIBTUB\  INFPAT\  SUPPAT\  RF\   4 points each (one .fcsv per point, from 3D Slicer)
   VM\  VL\                         2 points each (only used to double-check left/right)
 ```
-Optional `pfj_case.yaml` in the folder (Notepad), for example:
-```
-id: "1389"          # patient number (default: first number in the folder name)
-abaqus:
-  cpus: 18          # default 8
-```
+The patient name used for all files is taken from the STL names (the part before
+`_FEM-B`), e.g. `138904641170_FEM-B.stl` → `Job-138904641170`.
 
 ### 2. Mesh femur and patella (Sculpt)
 ```
@@ -78,6 +74,8 @@ Optional, to look at it in Abaqus/CAE: `python -m pfj cae <case>`.
 ```
 python -m pfj run <case>
 ```
+It first asks **Number of CPUs for Abaqus [press Enter for 18]** – press Enter for 18 or type
+another number (or skip the question with `--cpus 18`).
 Progress: open `pfj_out\NoTTO\Job-####.sta` in Notepad.
 
 ### 5. Results
@@ -108,8 +106,8 @@ To do both from the start: `python -m pfj all <case> --variants NoTTO,TTO`
 ```
 python -m pfj all <case1> <case2> <case3>
 ```
-The left/right question is asked for all of them at the start, then everything runs
-unattended.
+The left/right question (for each patient) and the CPU question are asked at the start,
+then everything runs unattended.
 
 ## F. Old patients (only the CSVs from the extraction scripts exist)
 ```

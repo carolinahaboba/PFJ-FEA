@@ -5,7 +5,7 @@ import os
 import re
 
 DEFAULTS = {
-    "id": None,                 # e.g. "1389"; default: first number in the folder name
+    "id": None,                 # default: STL name before _FEM-B (e.g. 138904641170)
     "side": None,               # "L" or "R". Asked at the start of the first run and saved here
     "files": {                  # relative to the case folder; null = auto-detect
         "femur_bone_stl": None, "femur_cart_stl": None, "patella_bone_stl": None,
@@ -67,7 +67,7 @@ DEFAULTS = {
         "field_intervals": 100, "wire_field_intervals": 20, "history_time_interval": 0.005,
     },
     "materials": {"rho_bone": 2.7e-10, "rho_cart": 1.1e-09, "bone_shell_thickness": 1.0},
-    "abaqus": {"command": "abq2024", "cpus": 8, "double_precision": False},
+    "abaqus": {"command": "abq2024", "cpus": 18, "double_precision": False},
     # model variants: which ones to build/run/analyse, and what each one changes
     "variants": ["NoTTO"],
     "variant_defs": {
@@ -186,17 +186,23 @@ def _find_one(case_dir, patterns, what, required=True):
 
 def resolve(cfg):
     d = cfg["case_dir"]
-    if not cfg["id"]:
-        m = re.search(r"\d+", os.path.basename(d.rstrip("/\\")))
-        cfg["id"] = m.group(0) if m else "case"
-    cid = str(cfg["id"])
-    cfg["id"] = cid
     f = cfg["files"]
     for key, suf in STL_SUFFIX.items():
         if f[key]:
             f[key] = os.path.join(d, f[key])
         else:
             f[key] = _find_one(d, ["*%s.stl" % suf, "*%s.STL" % suf], "%s (*%s.stl)" % (key, suf))
+    if not cfg["id"]:
+        # patient name = what comes before _FEM-B in the femur bone STL name
+        stem = os.path.basename(f["femur_bone_stl"])
+        stem = re.sub(r"[_\-\s]*FEM-B\.stl$", "", stem, flags=re.I)
+        stem = re.sub(r"[^A-Za-z0-9_\-]+", "_", stem).strip("_-")
+        if not stem:
+            m = re.search(r"\d+", os.path.basename(d.rstrip("/\\")))
+            stem = m.group(0) if m else "case"
+        cfg["id"] = stem
+    cid = str(cfg["id"])
+    cfg["id"] = cid
     for key, stem in (("femur_mesh", "femur"), ("patella_mesh", "patella")):
         if f[key]:
             f[key] = os.path.join(d, f[key])
