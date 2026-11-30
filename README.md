@@ -54,6 +54,8 @@ Add `--variants NoTTO,TTO` (or `variants: [NoTTO, TTO]` in `pfj_case.yaml`) to a
 run and analyse the TTO model. The Abaqus command is `abq2024` (change it in `pfj/config.py`
 or per case in `pfj_case.yaml` under `abaqus: command:`).
 
+**Short step-by-step: [SOP_PIPELINE.md](SOP_PIPELINE.md).**
+
 See [docs/WORKFLOW.md](docs/WORKFLOW.md) for the new step-by-step SOP,
 [docs/AUTOMATION_RULES.md](docs/AUTOMATION_RULES.md) for how every GUI click was turned into a
 rule, [docs/RESULTS_DEFINITIONS.md](docs/RESULTS_DEFINITIONS.md) for the result definitions

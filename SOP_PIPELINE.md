@@ -1,0 +1,113 @@
+# SOP – PFJ FEA with the automated pipeline
+
+All commands go in a **Command Prompt** (Start → `cmd`) on the Abaqus computer.
+`<case>` = the patient folder in quotes, e.g.
+`"C:\AbaqusTemp\Carolina new models\control cohort\138904641170_auto"`
+(File Explorer: Shift + right-click the folder → **Copy as path**).
+
+---
+
+## A. Once per computer
+
+```
+cd C:\AbaqusTemp
+git clone https://github.com/carolinahaboba/PFJ-FEA.git
+cd PFJ-FEA
+python -m pip install -r requirements.txt
+```
+Needs Git for Windows and Python ≥ 3.8 (`python --version`).
+
+## B. Every time you start working
+
+```
+cd C:\AbaqusTemp\PFJ-FEA
+git pull
+```
+
+---
+
+## C. One patient
+
+### 1. Prepare the patient folder (manual)
+```
+<case>\
+  ..._FEM-B.stl  ..._FEM-C.stl  ..._PAT-B.stl  ..._PAT-C.stl  ..._TIB-B.stl
+  TIBTUB\  INFPAT\  SUPPAT\  RF\   4 points each (one .fcsv per point, from 3D Slicer)
+  VM\  VL\                         2 points each (only used to double-check left/right)
+```
+Optional `pfj_case.yaml` in the folder (Notepad), for example:
+```
+id: "1389"          # patient number (default: first number in the folder name)
+abaqus:
+  cpus: 18          # default 8
+```
+
+### 2. Mesh femur and patella (Sculpt)
+```
+python -m pfj sculpt <case>
+```
+→ `femur_####.e`, `patella_####.e` in the patient folder.
+
+### 3. Build the Abaqus model
+```
+python -m pfj build <case>
+```
+Asks **LEFT or RIGHT** the first time (type `L` or `R`; saved for next time).
+→ `<case>\pfj_out\NoTTO\Job-####.inp`
+
+**Check before running:** `pfj_out\NoTTO\qc_model.png` (tendon, VI, MPFL, epicondyles,
+femur axes, plane) and `build_report.txt`.
+Optional, to look at it in Abaqus/CAE: `python -m pfj cae <case>`.
+
+### 4. Run Abaqus
+```
+python -m pfj run <case>
+```
+Progress: open `pfj_out\NoTTO\Job-####.sta` in Notepad.
+
+### 5. Results
+```
+python -m pfj post <case>
+```
+→ `<case>\pfj_out\results\`
+* `P-####_NoTTO_frames.gif` – animation
+* `P-####_NoTTO_windows.png` – 15° windows figure
+* `frames_…csv`, `cells_…csv`, `bands_…csv`, `band_cells_…csv` – tables for statistics
+
+---
+
+## D. TTO model (tendon insertion 10 mm anterior)
+
+After C is done for NoTTO:
+```
+python -m pfj all <case> --variants TTO
+python -m pfj post <case> --variants NoTTO,TTO --skip-extract
+```
+The first line builds, runs and extracts `Job-####_TTO` (in `pfj_out\TTO\`); the second
+puts NoTTO and TTO in the same tables and on the same colour scale.
+
+To do both from the start: `python -m pfj all <case> --variants NoTTO,TTO`
+(or add `variants: [NoTTO, TTO]` to `pfj_case.yaml`).
+
+## E. Several patients in a row
+```
+python -m pfj all <case1> <case2> <case3>
+```
+The left/right question is asked for all of them at the start, then everything runs
+unattended.
+
+## F. Old patients (only the CSVs from the extraction scripts exist)
+```
+python -m pfj report "NoTTO=<csv folder>" "TTO=<csv folder>\TTO" --side R --patient P01 --group Control
+```
+
+---
+
+## If something goes wrong
+* **Sculpt hangs after an ERROR** – Ctrl + C (or close the window), then
+  `taskkill /F /IM psculpt.exe /IM sculpt.exe /IM mpiexec.exe`
+* **"Point folder … not found"** – the message lists the folders it sees; rename the folder.
+* **Abaqus error** – send `pfj_out\NoTTO\Job-####.msg` and `.dat`.
+* Anything else – screenshot of the last lines of the Command Prompt.
+
+Details: `README.md`, `docs\WORKFLOW.md`, `docs\RESULTS_DEFINITIONS.md`.
