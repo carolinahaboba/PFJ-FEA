@@ -1,9 +1,24 @@
 # SOP – PFJ FEA with the automated pipeline
 
 All commands go in a **Command Prompt** (Start → `cmd`) on the Abaqus computer.
-`<case>` = the patient folder in quotes, e.g.
-`"C:\AbaqusTemp\Carolina new models\control cohort\138904641170_auto"`
-(File Explorer: Shift + right-click the folder → **Copy as path**).
+
+### What is `<case>`?
+`<case>` is **not** typed literally. Every time you see `<case>` in a command, replace it
+with **the path of the patient folder** (the folder that contains the STLs and the point
+folders), **inside quotes** (needed because the path contains spaces).
+
+Example – the command written in this SOP as
+```
+python -m pfj build <case>
+```
+is typed as
+```
+python -m pfj build "C:\AbaqusTemp\Carolina new models\control cohort\138904641170_auto"
+```
+
+To get the path without typing it: in File Explorer, **Shift + right-click** the patient
+folder → **Copy as path** → right-click in the Command Prompt to paste (the quotes are
+included). For another patient only the last part of the path changes.
 
 ---
 
