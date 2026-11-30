@@ -1,0 +1,255 @@
+"""Case -> model: runs every automatic step and writes the job, QC report and plots."""
+import json
+import os
+
+import numpy as np
+
+from . import assemble, io, landmarks, mesh, soft_tissue
+from .geometry import mass_properties, shell_moments
+
+
+def log(msg):
+    print(msg, flush=True)
+
+
+def read_points(cfg):
+    return {k: io.read_points_folder(d) for k, d in cfg["point_dirs"].items() if d}
+
+
+def resolve_side(cfg, points):
+    side = str(cfg["side"]).upper()
+    if side not in ("L", "R"):
+        raise ValueError("Knee side not set: run with --side L/R or set side: in pfj_case.yaml")
+    auto = landmarks.detect_side(points)
+    if auto and auto != side:
+        log("  WARNING: side is %s but the VM/VL points look like a %s knee - check!" % (side, auto))
+    return side
+
+
+def build_soft_tissue(cfg, points):
+    f = cfg["files"]
+    pat = io.stl_points(f["patella_bone_stl"])
+    tib = io.stl_points(f["tibia_stl"])
+    fem_c = io.stl_points(f["femur_cart_stl"])
+    return soft_tissue.build(points, pat, tib, fem_c, cfg["soft_tissue"])
+
+
+def build_model(cfg):
+    f = cfg["files"]
+    m = cfg["materials"]
+    log("Case %s, variant %s  (%s)" % (cfg["id"], cfg.get("variant", ""), cfg["case_dir"]))
+    points = read_points(cfg)
+    for k, v in points.items():
+        log("  points %-7s %d" % (k, len(v)))
+    side = resolve_side(cfg, points)
+    log("  knee side: %s" % side)
+    if cfg["soft_tissue"].get("tto_anterior_mm"):
+        log("  TTO: tendon insertion moved %.1f mm anterior" % cfg["soft_tissue"]["tto_anterior_mm"])
+
+    log("Soft tissue (ST.m port: patellar tendon + VI from %s points)"
+        % cfg["soft_tissue"]["vi_source"])
+    soft = build_soft_tissue(cfg, points)
+    log("  Insall-Salvati ratio (ST.m estimate): %.2f" % soft["insall_salvati"])
+
+    if not f["femur_mesh"] or not f["patella_mesh"]:
+        raise FileNotFoundError("femur/patella meshes not found: put femur_%s.inp/.e and "
+                                "patella_%s.inp/.e in the case folder (see docs/WORKFLOW.md, "
+                                "step 1)" % (cfg["id"], cfg["id"]))
+    log("Meshes")
+    fem = mesh.load_part(f["femur_mesh"], "femur")
+    log("  " + fem.summary())
+    pat = mesh.load_part(f["patella_mesh"], "patella")
+    log("  " + pat.summary())
+
+    fem_mass = mass_properties(fem.mass_moments(m["rho_bone"], m["rho_cart"],
+                                                m["bone_shell_thickness"]))
+    pat_mass = mass_properties(pat.mass_moments(m["rho_bone"], m["rho_cart"],
+                                                m["bone_shell_thickness"]))
+    log("  femur   mass %.4g t, COM %s" % (fem_mass[0], np.round(fem_mass[1], 2)))
+    log("  patella mass %.4g t, COM %s" % (pat_mass[0], np.round(pat_mass[1], 2)))
+
+    tib_nodes, tib_tris = io.stl_mesh(f["tibia_stl"])
+    a, m1, _ = shell_moments(tib_nodes[tib_tris])
+    tib_com = m1 / a
+    log("  tibia: %d nodes, %d S3, centroid %s" % (len(tib_nodes), len(tib_tris), np.round(tib_com, 2)))
+
+    fem_skin_ids = np.unique(fem.skin[:, 1:])
+    fem_skin_xyz = fem.coords(fem_skin_ids)
+    fem_cart_ids = np.unique(fem.cart[:, 1:])
+    fem_cart_xyz = fem.coords(fem_cart_ids)
+    pat_skin_ids = np.unique(pat.skin[:, 1:])
+    pat_skin_xyz = pat.coords(pat_skin_ids)
+
+    log("Femur coordinate system")
+    csys = landmarks.femur_csys(fem_skin_xyz, fem_cart_xyz, pat_mass[1], side, cfg["femur_csys"])
+    log("  x (patient right) %s\n  y (anterior)      %s\n  z (proximal)      %s"
+        % (np.round(csys["x"], 4), np.round(csys["y"], 4), np.round(csys["z"], 4)))
+
+    mo = cfg["mpfl"]
+    if mo.get("femur_nodes") and mo.get("patella_nodes"):
+        mpfl = list(zip(mo["patella_nodes"], mo["femur_nodes"]))
+        f_anchor = fem.coords(mo["femur_nodes"]).mean(0)
+        p_anchor = pat.coords(mo["patella_nodes"]).mean(0)
+    else:
+        mpfl, f_anchor, p_anchor = landmarks.mpfl_nodes(fem_skin_ids, fem_skin_xyz, pat_skin_ids,
+                                                        pat_skin_xyz, csys, pat_mass[1], side, mo)
+    log("  MPFL wires (patella node -> femur node): %s" % mpfl)
+
+    plane = landmarks.place_plane(soft["plane_points"], fem_cart_xyz, csys, cfg["plane"]["gap"])
+    log("Tibial plane: normal %s, moved %.2f mm from the ST.m points, gap to cartilage %.3f mm"
+        % (np.round(plane["normal"], 4), plane["shift_from_points"], plane["min_gap"]))
+
+    return {
+        "side": side, "points": points, "soft": soft, "femur": fem, "patella": pat,
+        "femur_mass": fem_mass, "patella_mass": pat_mass,
+        "tibia_nodes": tib_nodes, "tibia_tris": tib_tris, "tibia_com": tib_com,
+        "csys": csys, "mpfl": mpfl, "mpfl_anchors": (f_anchor, p_anchor),
+        "plane": plane, "plane_axis_angle": landmarks.axis_angle(plane["R"]),
+        "fem_cart_xyz": fem_cart_xyz, "pat_skin_xyz": pat_skin_xyz,
+    }
+
+
+def patient_label(cfg):
+    return cfg["results"].get("patient_label") or "P-%s" % cfg["id"]
+
+
+def write_post_config(cfg, model, path):
+    lateral = -landmarks.medial_dir(model["side"])
+    txt = '''# -*- coding: utf-8 -*-
+"""pfj_config.py -- written automatically by PFJ-FEA for case %(id)s. Edit if needed."""
+PATIENT_ID = "%(pid)s"
+ODB_PATH   = "%(job)s.odb"
+KNEE_SIDE  = "%(side)s"
+PATELLA_INSTANCE = "PATELLA_1"
+PATELLA_SURFACE  = "CARTILAGEART"
+FEMUR_INSTANCE   = "FEMUR_1"
+FEMUR_SURFACE    = "CARTILAGEART"
+RP_INSTANCE       = "FEMUR_1"
+RP_SET            = "RP-FEMUR"
+FLEX_UR_COMPONENT = 1
+PD_GLOBAL = (0.0, 0.0, 1.0)
+ML_GLOBAL = (%(mlx).1f, %(mly).1f, %(mlz).1f)   # lateral, for this knee
+STEPS      = ["squat"]
+CPRESS_KEY = None
+CPRESS_EPS = 0.0
+GRID       = 3
+OUT_DIR    = "OUT"
+''' % {"id": cfg["id"], "pid": patient_label(cfg), "job": cfg["job"],
+       "side": model["side"], "mlx": lateral[0], "mly": lateral[1],
+       "mlz": lateral[2]}
+    with open(path, "w") as f:
+        f.write(txt)
+
+
+def write_report(cfg, model, path):
+    fm, pm = model["femur_mass"], model["patella_mass"]
+    cs = model["csys"]
+    pl = model["plane"]
+    L = ["PFJ-FEA build report - case %s" % cfg["id"], "=" * 50,
+         "knee side                 : %s" % model["side"],
+         "VI built from             : %s points (AP shift %.1f mm, raise %.1f mm)"
+         % (cfg["soft_tissue"]["vi_source"], cfg["soft_tissue"]["vi_ap_shift"],
+            cfg["soft_tissue"]["raise_muscle_new"]),
+         "Insall-Salvati (ST.m)     : %.3f" % model["soft"]["insall_salvati"],
+         "",
+         "Femur   mass %.6g t   COM %s" % (fm[0], np.round(fm[1], 3)),
+         "        inertia (global) I11 I22 I33 I12 I13 I23 = %s"
+         % np.array2string(np.array([fm[2][0, 0], fm[2][1, 1], fm[2][2, 2], fm[2][0, 1],
+                                     fm[2][0, 2], fm[2][1, 2]]), precision=6),
+         "Patella mass %.6g t   COM %s" % (pm[0], np.round(pm[1], 3)),
+         "        inertia (global) I11 I22 I33 I12 I13 I23 = %s"
+         % np.array2string(np.array([pm[2][0, 0], pm[2][1, 1], pm[2][2, 2], pm[2][0, 1],
+                                     pm[2][0, 2], pm[2][1, 2]]), precision=6),
+         "Tibia   centroid %s" % np.round(model["tibia_com"], 3),
+         "",
+         "Femur CSYS (mode %s)" % cfg["femur_csys"]["x_axis"],
+         "  medial epicondyle  %s" % np.round(cs["medial_epicondyle"], 3),
+         "  lateral epicondyle %s" % np.round(cs["lateral_epicondyle"], 3),
+         "  anterior point     %s" % np.round(cs["anterior_point"], 3),
+         "  x %s  y %s  z %s" % (np.round(cs["x"], 5), np.round(cs["y"], 5), np.round(cs["z"], 5)),
+         "",
+         "MPFL wires (patella node, femur node): %s" % model["mpfl"],
+         "",
+         "Plane points (ST.m): %s" % np.round(model["soft"]["plane_points"], 4).tolist(),
+         "Plane normal %s, shifted %.3f mm along it, min gap to femoral cartilage %.3f mm"
+         % (np.round(pl["normal"], 5), pl["shift_from_points"], pl["min_gap"]),
+         ]
+    with open(path, "w") as f:
+        f.write("\n".join(L) + "\n")
+
+
+def qc_plot(cfg, model, path):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    fem_c = model["fem_cart_xyz"][::7]
+    pat_s = model["pat_skin_xyz"][::3]
+    tib = model["tibia_nodes"][::5]
+    tendon, vi = model["soft"]["tendon"], model["soft"]["vi"]
+    cs = model["csys"]
+    pl = model["plane"]
+    views = [("Sagittal (from %s)" % ("medial" if model["side"] == "L" else "lateral"), (1, 2)),
+             ("Frontal (from anterior)", (0, 2)), ("Axial (from above)", (0, 1))]
+    fig, axs = plt.subplots(1, 3, figsize=(18, 7))
+    for ax, (title, (i, j)) in zip(axs, views):
+        ax.scatter(tib[:, i], tib[:, j], s=0.3, c="0.75", label="tibia")
+        ax.scatter(fem_c[:, i], fem_c[:, j], s=0.3, c="tab:blue", label="femoral cartilage")
+        ax.scatter(pat_s[:, i], pat_s[:, j], s=0.3, c="tab:orange", label="patella bone")
+        for k in range(tendon.shape[0]):
+            ax.plot(tendon[k, :, i], tendon[k, :, j], c="tab:green", lw=0.6)
+            ax.plot(vi[k, :, i], vi[k, :, j], c="tab:red", lw=0.6)
+        ax.plot(vi[:, -1, i], vi[:, -1, j], "k.", ms=3, label="femur pin (VI end)")
+        for pn, fn in model["mpfl"]:
+            p = model["patella"].coords([pn])[0]
+            q = model["femur"].coords([fn])[0]
+            ax.plot([p[i], q[i]], [p[j], q[j]], c="purple", lw=1.2)
+        o = cs["origin"]
+        for v, c, lab in ((cs["x"], "r", "x"), (cs["y"], "g", "y"), (cs["z"], "b", "z")):
+            ax.annotate("", xy=(o[i] + 25 * v[i], o[j] + 25 * v[j]), xytext=(o[i], o[j]),
+                        arrowprops=dict(arrowstyle="->", color=c, lw=2))
+            ax.text(o[i] + 28 * v[i], o[j] + 28 * v[j], lab, color=c, fontsize=12)
+        for e in (cs["medial_epicondyle"], cs["lateral_epicondyle"]):
+            ax.plot(e[i], e[j], "m*", ms=12)
+        # plane outline (square, 60 mm) under the femur
+        R, org = pl["R"], pl["origin"]
+        sq = np.array([[-40, 0, -45], [40, 0, -45], [40, 0, 45], [-40, 0, 45], [-40, 0, -45]])
+        g = org + sq @ R.T
+        ax.plot(g[:, i], g[:, j], c="k", lw=1, ls="--", label="tibial plane")
+        ax.set_aspect("equal")
+        ax.set_title(title)
+        ax.set_xlabel("xyz"[i] + " (LPS, mm)")
+        ax.set_ylabel("xyz"[j] + " (LPS, mm)")
+        if j == 1:
+            ax.invert_yaxis()
+    axs[0].legend(loc="upper left", fontsize=7, markerscale=10)
+    fig.suptitle("Case %s (%s knee): green = patellar tendon, red = VI, purple = MPFL, "
+                 "stars = epicondyles, arrows = femur CSYS" % (cfg["id"], model["side"]))
+    fig.tight_layout()
+    fig.savefig(path, dpi=130)
+    plt.close(fig)
+
+
+def build(cfg):
+    os.makedirs(cfg["out_dir"], exist_ok=True)
+    model = build_model(cfg)
+    cid = cfg["id"]
+    out = cfg["out_dir"]
+    soft_tissue.write_legacy_inp(model["soft"], os.path.join(out, "soft_tissue_%s.inp" % cid),
+                                 os.path.join(out, "plane_%s.inp" % cid))
+    job = assemble.write_job(os.path.join(out, "%s.inp" % cfg["job"]), cfg, model)
+    cs = model["csys"]
+    with open(os.path.join(out, "pfj_meta.json"), "w") as f:
+        json.dump({"id": cid, "variant": cfg.get("variant"), "side": model["side"],
+                   "job": cfg["job"], "femur_axes": {k: [float(v) for v in cs[k]] for k in "xyz"},
+                   "femur_origin": [float(v) for v in cs["origin"]],
+                   "mpfl": [[int(a), int(b)] for a, b in model["mpfl"]]}, f, indent=1)
+    log("Wrote %s" % job)
+    write_report(cfg, model, os.path.join(out, "build_report.txt"))
+    write_post_config(cfg, model, os.path.join(out, "pfj_config.py"))
+    try:
+        qc_plot(cfg, model, os.path.join(out, "qc_model.png"))
+        log("Wrote QC figure %s" % os.path.join(out, "qc_model.png"))
+    except Exception as exc:                      # plotting must never block the build
+        log("  (QC plot skipped: %s)" % exc)
+    return model

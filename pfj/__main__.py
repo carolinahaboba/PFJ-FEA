@@ -1,0 +1,253 @@
+"""Command line:  python -m pfj <command> <case folder> [more case folders] [options]
+
+  build    everything up to run-ready Job files (+ qc_model.png, build_report.txt)
+  run      run the Abaqus job(s)
+  post     extraction scripts on the .odb + tables (CSV) + GIF + 15-degree window figures
+  all      build + run + post
+  sculpt   write the Sculpt inputs (.i + .diatom) from the STLs and run Sculpt + epu
+  softtissue   only the ST.m replacement (soft_tissue_####.inp + plane_####.inp)
+  cae      (optional) Job-####.inp -> model-####.cae to look at it in Abaqus/CAE
+  report   tables + figures from existing CSV folders (e.g. older patients), see --help
+
+Options
+  --side L|R            knee side (asked at the start if not given and not in pfj_case.yaml)
+  --variants NoTTO,TTO  model variants (default: the case file, normally NoTTO only)
+
+The knee side is always asked/confirmed at the very beginning and saved in the case's
+pfj_case.yaml, so it is asked only once per patient.
+"""
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+
+from . import config, pipeline
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ABQ_DIR = os.path.join(os.path.dirname(HERE), "abaqus")
+POST_SCRIPTS = ["extract_grid_pressure.py", "dump_pf_femur.py", "dump_pf_patella.py"]
+
+
+# --------------------------------------------------------------------------- helpers
+def _abaqus(cfg, args, cwd):
+    cmd = [cfg["abaqus"]["command"]] + args
+    print(">>", " ".join(cmd), "   (in %s)" % cwd, flush=True)
+    if os.name == "nt":                          # abaqus/abq2024 are .bat files on Windows
+        r = subprocess.run(" ".join('"%s"' % c if " " in c else c for c in cmd), cwd=cwd,
+                           shell=True)
+    else:
+        r = subprocess.run(cmd, cwd=cwd)
+    if r.returncode != 0:
+        raise SystemExit("Abaqus command failed (exit %d)" % r.returncode)
+
+
+def ask_side(case, cli_side):
+    """Knee side first, before anything else runs."""
+    cfg = config.load_case(case)
+    if cli_side:
+        side = cli_side.upper()
+    elif str(cfg["side"]).upper() in ("L", "R"):
+        side = str(cfg["side"]).upper()
+        print("Case %s: knee side %s (from pfj_case.yaml)" % (cfg["id"], side))
+        return side
+    else:
+        hint = ""
+        try:
+            hint = pipeline.landmarks.detect_side(pipeline.read_points(cfg)) or ""
+        except Exception:
+            pass
+        while True:
+            a = input("Case %s (%s): is this a LEFT or RIGHT knee? [L/R]%s: "
+                      % (cfg["id"], os.path.basename(cfg["case_dir"]),
+                         ("  (VM/VL points suggest %s)" % hint) if hint else "")).strip().upper()
+            if a in ("L", "R", "LEFT", "RIGHT"):
+                side = a[0]
+                break
+    if side not in ("L", "R"):
+        raise SystemExit("side must be L or R")
+    path = config.save_side(cfg["case_dir"], side)
+    print("Case %s: knee side %s (saved in %s)" % (cfg["id"], side, path))
+    return side
+
+
+def variants_of(cfg, cli):
+    v = cli.split(",") if cli else cfg["variants"]
+    return [x.strip() for x in v if x.strip()]
+
+
+def each_variant(case, a):
+    cfg = config.load_case(case)
+    for name in variants_of(cfg, a.variants):
+        yield config.variant_cfg(cfg, name)
+
+
+# --------------------------------------------------------------------------- commands
+def cmd_build(case, a):
+    for v in each_variant(case, a):
+        pipeline.build(v)
+
+
+def cmd_softtissue(case, a):
+    from .soft_tissue import write_legacy_inp
+    for v in each_variant(case, a):
+        os.makedirs(v["out_dir"], exist_ok=True)
+        st = pipeline.build_soft_tissue(v, pipeline.read_points(v))
+        p1 = os.path.join(v["out_dir"], "soft_tissue_%s.inp" % v["id"])
+        p2 = os.path.join(v["out_dir"], "plane_%s.inp" % v["id"])
+        write_legacy_inp(st, p1, p2)
+        print("Wrote", p1, "and", p2)
+
+
+def cmd_run(case, a):
+    for v in each_variant(case, a):
+        args = ["job=%s" % v["job"], "cpus=%d" % int(v["abaqus"]["cpus"]), "interactive",
+                "ask_delete=OFF"]
+        if v["abaqus"].get("double_precision"):
+            args.append("double=both")
+        _abaqus(v, args, v["out_dir"])
+
+
+def cmd_post(case, a):
+    from . import results
+    folders, side, axes, last = {}, None, None, None
+    for v in each_variant(case, a):
+        out = v["out_dir"]
+        if not a.skip_extract:
+            for s in ["pfj_common.py", "inspect_contacts.py"] + POST_SCRIPTS:
+                shutil.copy(os.path.join(ABQ_DIR, "post", s), os.path.join(out, s))
+            for s in POST_SCRIPTS:
+                _abaqus(v, ["python", s], out)
+        meta = json.load(open(os.path.join(out, "pfj_meta.json")))
+        folders[v["variant"]] = os.path.join(out, "OUT")
+        side, axes, last = meta["side"], meta["femur_axes"], v
+    res = os.path.join(last["out_root"], "results")
+    print("Results for case %s -> %s" % (last["id"], res))
+    results.analyse(folders, side, pipeline.patient_label(last), res, femur_axes=axes,
+                    pf_cutoff_mm=last["results"]["pf_cutoff_mm"],
+                    make_figures=last["results"]["figures"], group=last["results"]["group"])
+
+
+SCULPT_I = """$ Input file written by PFJ-FEA (same settings as the Cubit Sculpt panel of the SOP)
+
+BEGIN SCULPT
+
+  align = true
+  cell_size = %(cell)f
+  gen_sidesets = variable
+  pillow_surfaces = true
+  exodus_file = %(name)s
+  diatom_file = %(name)s.diatom
+
+END SCULPT
+"""
+
+SCULPT_DIATOM = """  diatoms
+    package 'Volume_1'
+      material 1
+      insert stl
+        FILE = '%s'
+      endinsert
+    endp
+    package 'Volume_2'
+      material 2
+      insert stl
+        FILE = '%s'
+      endinsert
+    endp
+  enddia
+"""
+
+
+def write_sculpt_inputs(cfg, stem, overwrite=False):
+    """femur_####.i + .diatom pointing directly at the segmentation STLs (no Cubit)."""
+    name = "%s_%s" % (stem, cfg["id"])
+    d = cfg["case_dir"]
+    i_path = os.path.join(d, name + ".i")
+    if os.path.exists(i_path) and not overwrite:
+        print("  using existing %s" % os.path.basename(i_path))
+        return
+    f = cfg["files"]
+    bone, cart = ((f["femur_bone_stl"], f["femur_cart_stl"]) if stem == "femur"
+                  else (f["patella_bone_stl"], f["patella_cart_stl"]))
+    with open(i_path, "w") as fh:
+        fh.write(SCULPT_I % {"cell": float(cfg["sculpt"]["cell_size"]), "name": name})
+    with open(os.path.join(d, name + ".diatom"), "w") as fh:
+        fh.write(SCULPT_DIATOM % (os.path.relpath(bone, d), os.path.relpath(cart, d)))
+    print("  wrote %s.i and %s.diatom (bone = material 1, cartilage = material 2)" % (name, name))
+
+
+def cmd_sculpt(case, a):
+    cfg = config.load_case(case)
+    sc = cfg["sculpt"]
+    for stem in ("femur", "patella"):
+        i_file = "%s_%s.i" % (stem, cfg["id"])
+        write_sculpt_inputs(cfg, stem, overwrite=a.new_sculpt_inputs)
+        n = int(sc["processors"])
+        for c in ([sc["sculpt"], "-j", str(n), sc["mpiexec"], "-i", i_file],
+                  [sc["epu"], "-auto", "%s_%s.e.%d.0" % (stem, cfg["id"], n)]):
+            print(">>", " ".join(c), flush=True)
+            r = subprocess.run(c, cwd=cfg["case_dir"])
+            if r.returncode != 0:
+                raise SystemExit("%s failed (exit %d)" % (c[0], r.returncode))
+    print("Done: femur_%s.e and patella_%s.e - `build` reads them directly" % (cfg["id"], cfg["id"]))
+
+
+def cmd_cae(case, a):
+    for v in each_variant(case, a):
+        _abaqus(v, ["cae", "noGUI=%s" % os.path.join(ABQ_DIR, "inp_to_cae.py"), "--",
+                    v["job"] + ".inp", v["job"].replace("Job-", "model-") + ".cae"], v["out_dir"])
+
+
+COMMANDS = {"build": cmd_build, "run": cmd_run, "post": cmd_post, "sculpt": cmd_sculpt,
+            "softtissue": cmd_softtissue, "cae": cmd_cae}
+NEEDS_SIDE = {"build", "softtissue", "all"}
+
+
+def cmd_report(a):
+    """Tables + figures from existing CSV folders (no Abaqus)."""
+    from . import results
+    folders = {}
+    for item in a.cases:
+        name, _, path = item.partition("=") if "=" in item else ("NoTTO", "", item)
+        folders[name] = path
+    if not a.side:
+        raise SystemExit("report needs --side L or R")
+    out = a.out or os.path.join(list(folders.values())[0], "results")
+    results.analyse(folders, a.side.upper(), a.patient or "P", out, group=a.group or "",
+                    patella_flip={"auto": "auto", "yes": True, "no": False}[a.patella_flip])
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="python -m pfj", description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("command", choices=list(COMMANDS) + ["all", "report"])
+    ap.add_argument("cases", nargs="+", help="case folder(s); for report: [VARIANT=]csv_folder")
+    ap.add_argument("--side", choices=["L", "R", "l", "r"])
+    ap.add_argument("--variants", help="comma separated, e.g. NoTTO,TTO")
+    ap.add_argument("--new-sculpt-inputs", action="store_true",
+                    help="sculpt: rewrite femur/patella .i + .diatom even if they exist")
+    ap.add_argument("--skip-extract", action="store_true",
+                    help="post: CSVs already exist in pfj_out/<variant>/OUT, only make results")
+    ap.add_argument("--patient", help="report: patient label")
+    ap.add_argument("--group", help="report: group label shown on the figures")
+    ap.add_argument("--out", help="report: output folder")
+    ap.add_argument("--patella-flip", choices=["auto", "yes", "no"], default="auto",
+                    help="report: old CSVs may have mirrored patella columns (default: detect)")
+    a = ap.parse_args(argv)
+    if a.command == "report":
+        return cmd_report(a)
+    if a.side and len(a.cases) > 1:
+        raise SystemExit("--side applies to one case at a time")
+    # the knee side is settled first, for every case, before any long step starts
+    if a.command in NEEDS_SIDE:
+        for case in a.cases:
+            ask_side(case, a.side)
+    for case in a.cases:
+        for s in (["build", "run", "post"] if a.command == "all" else [a.command]):
+            COMMANDS[s](case, a)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

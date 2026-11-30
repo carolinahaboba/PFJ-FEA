@@ -1,0 +1,7 @@
+numpy>=1.20
+scipy>=1.7
+matplotlib>=3.4
+pyyaml>=5.4   # optional (a small built-in reader is used otherwise)
+# optional: read Sculpt .e files directly
+# netCDF4
+pillow>=8

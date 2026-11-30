@@ -1,0 +1,287 @@
+"""Case file (pfj_case.yaml) handling: defaults, auto-discovery of the input files."""
+import copy
+import glob
+import os
+import re
+
+DEFAULTS = {
+    "id": None,                 # e.g. "1389"; default: first number in the folder name
+    "side": None,               # "L" or "R". Asked at the start of the first run and saved here
+    "files": {                  # relative to the case folder; null = auto-detect
+        "femur_bone_stl": None, "femur_cart_stl": None, "patella_bone_stl": None,
+        "patella_cart_stl": None, "tibia_stl": None,
+        "femur_mesh": None,     # femur_####.inp (Cubit export) or .e (Sculpt/epu)
+        "patella_mesh": None,
+        "template": None,       # null = pfj/data/template.inp (materials, amplitudes, contact props)
+    },
+    "points": {                 # Slicer point folders (relative to the case folder)
+        "RF": "RF", "VI": "VI", "INFPAT": "INFPAT", "SUPPAT": "SUPPAT", "TIBTUB": "TIBTUB",
+        "VM": "VM", "VL": "VL",
+    },
+    "soft_tissue": {            # ST.m parameters (defaults = ST.m)
+        "vi_source": "auto",    # "RF" (VI = RF shifted), "VI" (own VI folder), "auto"
+        "vi_ap_shift": None,    # null -> 10 mm if VI is built from RF points, 0 if from VI points
+        "transl_pat": 0.0, "transl_pat_ap": 0.0,
+        "raise_muscle": 10.0, "raise_muscle_new": 10.0,
+        "tibial_tub_ap": 0.0, "tibial_tub_ml": 0.0,   # raw ST.m shifts (+y = posterior!)
+        "tto_anterior_mm": 0.0,  # tibial tubercle osteotomy: tendon insertion moved anteriorly
+        "width_scale": 0.7, "num_tendons": 20, "num_nodes_old": 20,
+        "ant_perct": 0.4, "med_lat_extension": 15.0, "scale_vi": 0.5,
+        "flip_vi": False,
+        "muscle_line_full_width": False,   # True = fix ST.m quirk (see MATLAB_PORT_NOTES)
+        "tendon_thickness": 3.0, "quad_thickness": 3.0,
+    },
+    "femur_csys": {
+        "x_axis": "epicondyles",       # "epicondyles" (3D) or "axial" (projected on scan axial plane)
+        "medial_epicondyle": None,     # [x,y,z] to override the automatic landmark
+        "lateral_epicondyle": None,
+        "anterior_point": None,        # default: patella centre (COM)
+    },
+    "plane": {
+        "gap": 0.0,                    # mm between plane and lowest femoral cartilage node
+        "half_length": [80.0, 82.5],   # profile extent (mm) behind / in front of the cartilage centre
+    },
+    "mpfl": {
+        "n_wires": 3, "spacing": 1.75, "patella_band": 3.0,
+        "femur_point": None, "patella_point": None,   # [x,y,z] overrides
+        "femur_nodes": None, "patella_nodes": None,   # explicit node ids (lists) override all
+    },
+    "loads": {
+        "quad_connector_force": -3.0,   # Load RF (wire 1, femur pin), squat step
+        "mpfl_connector_force": -3.0,   # Load MPFL (wire 2), squat step
+        "tibia_force": 50.0,            # Load Tibia, femur-CSYS 3 direction, tibia transl step
+        "connector_stiffness_quad": 0.1,
+        "connector_stiffness_mpfl": 0.1,
+    },
+    "kinematics": {
+        "flex_amplitude": "FE_AMP_TO_90",
+        "ie_amplitude": "IE_AMP_TO_90",
+        "translation_amplitude": "TRANSLATION_TO_90",
+        "flex_sign": 1.0,               # VR1 of the femur (same for L and R)
+        "ie_sign": None,                # null -> -1 left, +1 right
+        "translation_sign": -1.0,       # V2 of the tibia
+    },
+    "steps": {
+        "tibia_transl_time": 1.0, "free_pat_time": 0.1, "squat_time": 0.5,
+        "mass_scaling_dt": 5e-05,
+        "field_intervals": 100, "wire_field_intervals": 20, "history_time_interval": 0.005,
+    },
+    "materials": {"rho_bone": 2.7e-10, "rho_cart": 1.1e-09, "bone_shell_thickness": 1.0},
+    "abaqus": {"command": "abq2024", "cpus": 8, "double_precision": False},
+    # model variants: which ones to build/run/analyse, and what each one changes
+    "variants": ["NoTTO"],
+    "variant_defs": {
+        "NoTTO": {},
+        "TTO": {"soft_tissue": {"tto_anterior_mm": 10.0}},
+    },
+    "results": {"pf_cutoff_mm": 5.0, "group": "", "patient_label": None, "figures": True},
+    "sculpt": {"sculpt": "sculpt", "epu": "epu", "processors": 14, "cell_size": 0.8,
+               "mpiexec": r"C:\Program Files\Microsoft MPI\bin\mpiexec.exe"},
+}
+
+STL_SUFFIX = {
+    "femur_bone_stl": "FEM-B", "femur_cart_stl": "FEM-C", "patella_bone_stl": "PAT-B",
+    "patella_cart_stl": "PAT-C", "tibia_stl": "TIB-B",
+}
+
+
+def _merge(base, over):
+    out = copy.deepcopy(base)
+    for k, v in (over or {}).items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = _merge(out[k], v)
+        else:
+            out[k] = v
+    return out
+
+
+def _scalar(v):
+    v = v.strip()
+    if v == "" or v.lower() in ("null", "none", "~"):
+        return None
+    if v.lower() in ("true", "yes"):
+        return True
+    if v.lower() in ("false", "no"):
+        return False
+    if v.startswith("[") and v.endswith("]"):
+        return [_scalar(x) for x in v[1:-1].split(",") if x.strip()]
+    if len(v) > 1 and v[0] == v[-1] and v[0] in "'\"":
+        return v[1:-1]
+    try:
+        return int(v)
+    except ValueError:
+        try:
+            return float(v)
+        except ValueError:
+            return v
+
+
+def simple_yaml(text):
+    """Small subset of YAML (nested 'key: value' maps, inline [lists], # comments),
+    used when PyYAML is not installed."""
+    root = {}
+    stack = [(-1, root)]
+    for raw in text.splitlines():
+        line = raw.split(" #")[0].rstrip() if not raw.lstrip().startswith("#") else ""
+        if not line.strip():
+            continue
+        ind = len(line) - len(line.lstrip())
+        key, _, val = line.strip().partition(":")
+        while stack[-1][0] >= ind:
+            stack.pop()
+        parent = stack[-1][1]
+        if val.strip() == "":
+            parent[key.strip()] = {}
+            stack.append((ind, parent[key.strip()]))
+        else:
+            parent[key.strip()] = _scalar(val)
+    return root
+
+
+class _SimpleYaml:
+    @staticmethod
+    def safe_load(f):
+        return simple_yaml(f.read())
+
+
+def _yaml():
+    try:
+        import yaml
+        return yaml
+    except ImportError:
+        return _SimpleYaml
+
+
+CASE_FILE = "pfj_case.yaml"
+
+
+def load_case(case_dir):
+    case_dir = os.path.abspath(case_dir)
+    path = os.path.join(case_dir, CASE_FILE)
+    user = {}
+    if os.path.exists(path):
+        with open(path) as f:
+            user = _yaml().safe_load(f) or {}
+    cfg = _merge(DEFAULTS, user)
+    cfg["case_dir"] = case_dir
+    resolve(cfg)
+    return cfg
+
+
+def _find_one(case_dir, patterns, what, required=True):
+    hits = []
+    for pat in patterns:
+        hits += glob.glob(os.path.join(case_dir, pat))
+    hits = sorted(set(hits))
+    if len(hits) == 1:
+        return hits[0]
+    if not hits and not required:
+        return None
+    if not hits:
+        raise FileNotFoundError("No %s found in %s (looked for %s). Set it in %s."
+                                % (what, case_dir, patterns, CASE_FILE))
+    raise FileNotFoundError("Several candidates for %s: %s. Set it in %s."
+                            % (what, [os.path.basename(h) for h in hits], CASE_FILE))
+
+
+def resolve(cfg):
+    d = cfg["case_dir"]
+    if not cfg["id"]:
+        m = re.search(r"\d+", os.path.basename(d.rstrip("/\\")))
+        cfg["id"] = m.group(0) if m else "case"
+    cid = str(cfg["id"])
+    cfg["id"] = cid
+    f = cfg["files"]
+    for key, suf in STL_SUFFIX.items():
+        if f[key]:
+            f[key] = os.path.join(d, f[key])
+        else:
+            f[key] = _find_one(d, ["*%s.stl" % suf, "*%s.STL" % suf], "%s (*%s.stl)" % (key, suf))
+    for key, stem in (("femur_mesh", "femur"), ("patella_mesh", "patella")):
+        if f[key]:
+            f[key] = os.path.join(d, f[key])
+        else:
+            f[key] = None                    # first match wins: Sculpt .e, then Cubit .inp
+            for pat in ("%s_%s.e" % (stem, cid), "%s_%s.inp" % (stem, cid), "%s_*.e" % stem,
+                        "%s_*.inp" % stem):
+                hits = sorted(glob.glob(os.path.join(d, pat)))
+                if len(hits) == 1:
+                    f[key] = hits[0]
+                    break
+    if f["template"]:
+        f["template"] = os.path.join(d, f["template"])
+    else:
+        f["template"] = os.path.join(os.path.dirname(__file__), "data", "template.inp")
+    pts = {}
+    for key, folder in cfg["points"].items():
+        p = os.path.join(d, folder) if folder else None
+        pts[key] = p if p and os.path.isdir(p) and glob.glob(os.path.join(p, "*.fcsv")) else None
+    cfg["point_dirs"] = pts
+    for need in ("INFPAT", "SUPPAT", "TIBTUB"):
+        if not pts[need]:
+            raise FileNotFoundError("Point folder %s with .fcsv files not found in %s" % (need, d))
+    st = cfg["soft_tissue"]
+    if st["vi_source"] == "auto":
+        st["vi_source"] = "VI" if pts["VI"] else "RF"
+    if not pts[st["vi_source"]]:
+        raise FileNotFoundError("Point folder %s (for the VI) not found" % st["vi_source"])
+    if st["vi_ap_shift"] is None:
+        st["vi_ap_shift"] = 10.0 if st["vi_source"] == "RF" else 0.0
+    cfg["out_root"] = os.path.join(d, "pfj_out")
+    return cfg
+
+
+def variant_cfg(cfg, name):
+    """Case config for one model variant: own output folder and job name."""
+    if name not in cfg["variant_defs"]:
+        raise KeyError("Unknown variant %r. Defined: %s" % (name, list(cfg["variant_defs"])))
+    v = _merge(cfg, cfg["variant_defs"][name])
+    v["variant"] = name
+    v["out_dir"] = os.path.join(cfg["out_root"], name)
+    v["job"] = "Job-%s" % cfg["id"] if name == "NoTTO" else "Job-%s_%s" % (cfg["id"], name)
+    return v
+
+
+def save_side(case_dir, side):
+    """Write/replace 'side:' in pfj_case.yaml (keeps everything else as it is)."""
+    path = os.path.join(case_dir, CASE_FILE)
+    txt = open(path).read() if os.path.exists(path) else ""
+    line = "side: %s          # L or R" % side
+    if re.search(r"^side:.*$", txt, flags=re.M):
+        txt = re.sub(r"^side:.*$", line, txt, flags=re.M)
+    else:
+        txt = line + "\n" + txt
+    with open(path, "w") as f:
+        f.write(txt)
+    return path
+
+
+def write_case_template(case_dir, cfg):
+    """Write a commented pfj_case.yaml showing what was auto-detected."""
+    d = cfg["case_dir"]
+    rel = lambda p: os.path.relpath(p, d) if p else None
+    lines = [
+        "# PFJ-FEA case file. Everything here was auto-detected; edit and re-run if needed.",
+        "# Full list of options and defaults: docs/CASE_FILE.md",
+        "id: \"%s\"" % cfg["id"],
+        "side: %s          # L or R" % (cfg["side"] or "null"),
+        "files:",
+    ]
+    for k in list(STL_SUFFIX) + ["femur_mesh", "patella_mesh"]:
+        v = rel(cfg["files"][k])
+        lines.append("  %s: %s" % (k, ("\"%s\"" % v) if v else "null"))
+    lines += [
+        "soft_tissue:",
+        "  vi_source: %s      # RF = VI built from the RF points shifted (current practice)" % cfg["soft_tissue"]["vi_source"],
+        "femur_csys:",
+        "  x_axis: %s" % cfg["femur_csys"]["x_axis"],
+        "plane:",
+        "  gap: %s" % cfg["plane"]["gap"],
+        "abaqus:",
+        "  command: %s     # e.g. abq2024" % cfg["abaqus"]["command"],
+        "  cpus: %d" % cfg["abaqus"]["cpus"],
+    ]
+    path = os.path.join(case_dir, CASE_FILE)
+    with open(path, "w") as f:
+        f.write("\n".join(lines) + "\n")
+    return path
