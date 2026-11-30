@@ -4,7 +4,7 @@ import os
 
 import numpy as np
 
-from . import assemble, io, landmarks, mesh, soft_tissue
+from . import assemble, config, io, landmarks, mesh, soft_tissue
 from .geometry import mass_properties, shell_moments
 
 
@@ -13,6 +13,7 @@ def log(msg):
 
 
 def read_points(cfg):
+    config.check_points(cfg)
     return {k: io.read_points_folder(d) for k, d in cfg["point_dirs"].items() if d}
 
 

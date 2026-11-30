@@ -68,16 +68,36 @@ def read_fcsv(path):
     return pts
 
 
+def read_mrk_json(path):
+    """Slicer >= 4.11 markups file (.mrk.json) -> (k,3) LPS points."""
+    import json
+    with open(path) as f:
+        js = json.load(f)
+    pts = []
+    for mk in js.get("markups", []):
+        cs = str(mk.get("coordinateSystem", "LPS")).upper()
+        for cp in mk.get("controlPoints", []):
+            p = list(map(float, cp["position"]))
+            if cs == "RAS":
+                p[0], p[1] = -p[0], -p[1]
+            pts.append(p)
+    return np.array(pts, dtype=float).reshape(-1, 3)
+
+
 def read_points_folder(folder):
-    """Read every .fcsv in a folder (MATLAB get_pts equivalent).
+    """Read every .fcsv (or .mrk.json) in a folder (MATLAB get_pts equivalent).
 
     Files are read in name order, NaN / all-zero rows dropped, then rows are sorted by z
     (stable), exactly as ST.m did.
     """
     files = sorted(glob.glob(os.path.join(folder, "*.fcsv")))
-    if not files:
-        raise FileNotFoundError("No .fcsv files in %s" % folder)
-    pts = np.vstack([read_fcsv(f)[:1] for f in files])   # ST.m used the first point per file
+    jsons = sorted(glob.glob(os.path.join(folder, "*.json")))
+    if not files and not jsons:
+        raise FileNotFoundError("No .fcsv / .mrk.json files in %s" % folder)
+    if files:
+        pts = np.vstack([read_fcsv(f)[:1] for f in files])   # ST.m: first point per file
+    else:                                     # one json may hold all points of the folder
+        pts = np.vstack([read_mrk_json(f) for f in jsons])
     pts = pts[~np.isnan(pts).any(1)]
     pts = pts[(pts != 0).any(1)]
     return pts[np.argsort(pts[:, 2], kind="stable")]

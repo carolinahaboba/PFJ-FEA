@@ -213,22 +213,34 @@ def resolve(cfg):
     else:
         f["template"] = os.path.join(os.path.dirname(__file__), "data", "template.inp")
     pts = {}
+    norm = lambda s: re.sub(r"[\s_\-]", "", s).upper()
+    subdirs = {norm(x): os.path.join(d, x) for x in os.listdir(d)
+               if os.path.isdir(os.path.join(d, x))}
     for key, folder in cfg["points"].items():
-        p = os.path.join(d, folder) if folder else None
-        pts[key] = p if p and os.path.isdir(p) and glob.glob(os.path.join(p, "*.fcsv")) else None
+        p = subdirs.get(norm(folder)) if folder else None
+        has = p and (glob.glob(os.path.join(p, "*.fcsv")) or glob.glob(os.path.join(p, "*.json")))
+        pts[key] = p if has else None
     cfg["point_dirs"] = pts
-    for need in ("INFPAT", "SUPPAT", "TIBTUB"):
-        if not pts[need]:
-            raise FileNotFoundError("Point folder %s with .fcsv files not found in %s" % (need, d))
     st = cfg["soft_tissue"]
     if st["vi_source"] == "auto":
         st["vi_source"] = "VI" if pts["VI"] else "RF"
-    if not pts[st["vi_source"]]:
-        raise FileNotFoundError("Point folder %s (for the VI) not found" % st["vi_source"])
     if st["vi_ap_shift"] is None:
         st["vi_ap_shift"] = 10.0 if st["vi_source"] == "RF" else 0.0
     cfg["out_root"] = os.path.join(d, "pfj_out")
     return cfg
+
+
+def check_points(cfg):
+    """Raise a clear error if a point folder needed for the soft tissue is missing."""
+    d = cfg["case_dir"]
+    need = ["INFPAT", "SUPPAT", "TIBTUB", cfg["soft_tissue"]["vi_source"]]
+    missing = [k for k in need if not cfg["point_dirs"].get(k)]
+    if missing:
+        found = [x for x in os.listdir(d) if os.path.isdir(os.path.join(d, x))]
+        raise FileNotFoundError(
+            "Point folder(s) %s with .fcsv (or .mrk.json) files not found in\n  %s\n"
+            "Sub-folders found there: %s\nRename them, or map them in pfj_case.yaml, e.g.\n"
+            "points:\n  INFPAT: 'my folder name'" % (missing, d, found))
 
 
 def variant_cfg(cfg, name):
