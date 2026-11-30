@@ -67,6 +67,10 @@ def femur_csys(bone_pts, cart_pts, patella_com, side, opts):
     ant = np.asarray(ant, float)
     y = ant - mid
     y = unit(y - (y @ x) * x)
+    if opts.get("axes"):                                           # explicit axes override
+        x = unit(np.asarray(opts["axes"]["x"], float))
+        y = np.asarray(opts["axes"]["y"], float)
+        y = unit(y - (y @ x) * x)
     if y @ LPS_ANT < 0:
         raise ValueError("Femur CSYS y-axis does not point anteriorly - check landmarks")
     z = np.cross(x, y)

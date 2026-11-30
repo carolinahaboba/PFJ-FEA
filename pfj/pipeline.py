@@ -32,7 +32,12 @@ def build_soft_tissue(cfg, points):
     pat = io.stl_points(f["patella_bone_stl"])
     tib = io.stl_points(f["tibia_stl"])
     fem_c = io.stl_points(f["femur_cart_stl"])
-    return soft_tissue.build(points, pat, tib, fem_c, cfg["soft_tissue"])
+    soft = soft_tissue.build(points, pat, tib, fem_c, cfg["soft_tissue"])
+    t = cfg["soft_tissue"].get("vi_translate")
+    if t:
+        soft["vi"] = soft["vi"] + np.asarray(t, float)
+        log("  VI translated by %s mm" % list(t))
+    return soft
 
 
 def build_model(cfg):
@@ -154,6 +159,7 @@ def write_report(cfg, model, path):
          "VI built from             : %s points (AP shift %.1f mm, raise %.1f mm)"
          % (cfg["soft_tissue"]["vi_source"], cfg["soft_tissue"]["vi_ap_shift"],
             cfg["soft_tissue"]["raise_muscle_new"]),
+         "VI translated             : %s" % (cfg["soft_tissue"].get("vi_translate") or "no"),
          "Insall-Salvati (ST.m)     : %.3f" % model["soft"]["insall_salvati"],
          "",
          "Femur   mass %.6g t   COM %s" % (fm[0], np.round(fm[1], 3)),

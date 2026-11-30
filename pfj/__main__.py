@@ -266,7 +266,8 @@ def cmd_compare(case, a):
     if not os.path.exists(meta_p):
         raise SystemExit("%s not found: run build / run for this case first" % meta_p)
     meta = json.load(open(meta_p))
-    cmp_dir = os.path.join(v["out_root"], "compare")
+    base = os.path.join(v["out_root"], "compare")          # hand-built extraction lives here
+    cmp_dir = base if v["variant"] == "NoTTO" else os.path.join(base, v["variant"])
     os.makedirs(cmp_dir, exist_ok=True)
 
     # automated model: CSVs from `post`, or extract them now
@@ -286,11 +287,11 @@ def cmd_compare(case, a):
         odb = _pick_odb(m)
         if odb is None:
             raise SystemExit("No .odb and no extraction CSVs (peak_track*.csv) in %s" % m)
-        manual = os.path.join(cmp_dir, "manual_OUT")
+        manual = os.path.join(base, "manual_OUT")
         if a.skip_extract and _has_csvs(manual):
             print("Using the hand-built CSVs extracted before:", manual)
         else:
-            work = os.path.join(cmp_dir, "manual_extract")
+            work = os.path.join(base, "manual_extract")
             os.makedirs(work, exist_ok=True)
             print("Hand-built model:", odb, "(the .odb is only read, nothing is written next to it)")
             pipeline.write_post_config(v, {"side": meta["side"]},
@@ -301,7 +302,7 @@ def cmd_compare(case, a):
         if _n_contact_rows(folder) == 0:
             print("\nThe %s model has NO contact pressure on the cartilage surfaces read by the "
                   "extraction (patella_contact_raw.csv is empty)." % name)
-            work = (os.path.join(cmp_dir, "manual_extract") if name == "hand-built"
+            work = (os.path.join(base, "manual_extract") if name == "hand-built"
                     else v["out_dir"])
             if os.path.exists(os.path.join(work, "pfj_config.py")):
                 _inspect(v, work)

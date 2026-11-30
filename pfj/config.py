@@ -30,12 +30,16 @@ DEFAULTS = {
         "flip_vi": False,
         "muscle_line_full_width": False,   # True = fix ST.m quirk (see MATLAB_PORT_NOTES)
         "tendon_thickness": 3.0, "quad_thickness": 3.0,
+        "vi_translate": None,    # [x, y, z] mm (scan axes): move the whole VI, like translating
+                                 # the VI instance in Abaqus/CAE
     },
     "femur_csys": {
         "x_axis": "epicondyles",       # "epicondyles" (3D) or "axial" (projected on scan axial plane)
         "medial_epicondyle": None,     # [x,y,z] to override the automatic landmark
         "lateral_epicondyle": None,
         "anterior_point": None,        # default: patella centre (COM)
+        "axes": None,                  # {x: [..], y: [..]} use these axes directly (e.g. the
+                                       # *Transform line of a hand-built model); z = x cross y
     },
     "plane": {
         "gap": 0.0,                    # mm between plane and lowest femoral cartilage node

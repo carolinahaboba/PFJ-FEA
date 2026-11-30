@@ -138,6 +138,27 @@ the same extraction and the same result definitions, femur axes and colour scale
 
 To re-make the comparison without re-extracting the hand-built `.odb`: add `--skip-extract`.
 
+**Rebuilding the automated model with the hand-built choices** (to find which one causes a
+difference): add a variant in `<case>\pfj_case.yaml`, e.g.
+```
+variant_defs:
+  HandMatch:
+    soft_tissue:
+      vi_translate: [6, 0, 3]        # VI instance translation used in CAE
+    femur_csys:
+      axes:                          # the *Transform line of the hand-built .inp
+        x: [-0.9821, 0.1376, 0.1286]
+        y: [-0.1231, -0.9858, 0.1143]
+    plane:
+      gap: 0.42                      # clearance between plane and femoral cartilage (mm)
+    mpfl:
+      femur_point: [-40.8, -27.6, 18.9]
+      patella_point: [-72.8, -76.1, 26.6]
+```
+then `python -m pfj all <case> --variants HandMatch --cpus 18` and
+`python -m pfj compare <case> --variants HandMatch --manual "<hand-built folder>" --skip-extract`
+(→ `pfj_out\compare\HandMatch\`). Delete lines to test one choice at a time.
+
 ---
 
 ## If something goes wrong
