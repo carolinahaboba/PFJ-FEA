@@ -149,7 +149,11 @@ def cmd_post(case, a):
         meta = json.load(open(os.path.join(out, "pfj_meta.json")))
         folders[v["variant"]] = os.path.join(out, "OUT")
         side, axes, last = meta["side"], meta["femur_axes"], v
-    res = os.path.join(last["out_root"], "results")
+    names = list(folders)
+    # NoTTO (+TTO) share pfj_out/results; any other set of variants gets its own folder so it
+    # never overwrites those tables
+    res = os.path.join(last["out_root"], "results" if set(names) <= {"NoTTO", "TTO"} and
+                       "NoTTO" in names else "results_" + "_".join(names))
     print("Results for case %s -> %s" % (last["id"], res))
     results.analyse(folders, side, pipeline.patient_label(last), res, femur_axes=axes,
                     pf_cutoff_mm=last["results"]["pf_cutoff_mm"],
