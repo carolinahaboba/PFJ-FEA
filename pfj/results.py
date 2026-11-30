@@ -89,6 +89,10 @@ class Model:
         self.fx, self.fy, self.fz = x, y, z
         self.lateral = x if self.side == "R" else -x          # x points to patient right
         region = np.unique(self.fem_raw["facet"])
+        if len(region) == 0:
+            raise SystemExit("No femur-patella contact in the CSVs of %s (all CPRESS = 0). The "
+                             "extraction read the wrong surface/instance or the model has no "
+                             "contact output - see inspect_contacts." % self.folder)
         self.fem_region = region
         P = self.fem_xyz[region]
         u, w = P @ y, P @ z

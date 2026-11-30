@@ -215,6 +215,28 @@ def write_sculpt_inputs(cfg, stem, overwrite=False):
           % (name, name, vols[0], vols[1]))
 
 
+def _n_contact_rows(folder):
+    import glob
+    f = sorted(glob.glob(os.path.join(folder, "patella_contact_raw*.csv")))
+    if not f:
+        return 0
+    with open(f[0]) as fh:
+        return max(0, sum(1 for line in fh if line.strip()) - 1)
+
+
+def _inspect(cfg, work_dir):
+    """inspect_contacts.py (read-only): instances, surfaces, which ones carry CPRESS > 0."""
+    shutil.copy(os.path.join(ABQ_DIR, "post", "inspect_contacts.py"), work_dir)
+    out = os.path.join(work_dir, "inspect_contacts.txt")
+    print("Running inspect_contacts.py on that model (read-only) ...", flush=True)
+    cmd = '"%s" python inspect_contacts.py' % cfg["abaqus"]["command"]
+    with open(out, "w") as fh:
+        subprocess.run(cmd if os.name == "nt" else cmd.replace('"', "").split(), cwd=work_dir,
+                       shell=(os.name == "nt"), stdout=fh, stderr=subprocess.STDOUT)
+    print(open(out).read())
+    print("-> saved in", out)
+
+
 def _pick_odb(path):
     import glob
     if os.path.isfile(path):
@@ -275,6 +297,16 @@ def cmd_compare(case, a):
                                        os.path.join(work, "pfj_config.py"),
                                        odb=odb, out_dir=manual)
             _extract(v, work)
+    for name, folder in (("hand-built", manual), ("automated", auto)):
+        if _n_contact_rows(folder) == 0:
+            print("\nThe %s model has NO contact pressure on the cartilage surfaces read by the "
+                  "extraction (patella_contact_raw.csv is empty)." % name)
+            work = (os.path.join(cmp_dir, "manual_extract") if name == "hand-built"
+                    else v["out_dir"])
+            if os.path.exists(os.path.join(work, "pfj_config.py")):
+                _inspect(v, work)
+            raise SystemExit("Stopped. Send Claude the file %s"
+                             % os.path.join(work, "inspect_contacts.txt"))
     print("Comparing  Manual = %s\n           Auto   = %s" % (manual, auto))
     compare.compare(manual, auto, meta["side"], pipeline.patient_label(v), cmp_dir,
                     femur_axes=meta["femur_axes"], pf_cutoff_mm=v["results"]["pf_cutoff_mm"],
