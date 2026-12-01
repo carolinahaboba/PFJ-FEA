@@ -116,25 +116,41 @@ class Model:
         front = (th > -135) & (th < 120)
         s_lo, s_hi = np.percentile(s[contact], [2, 98])
         mid_lo, mid_hi = s_lo + 0.2 * (s_hi - s_lo), s_lo + 0.8 * (s_hi - s_lo)
-        th_notch = None
-        last_split = None
-        for t0 in np.arange(-110.0, 90.0, bin_deg):
+        # bins from the distal femur upwards: is the cartilage split in its central part?
+        split = []
+        for t0 in np.arange(-135.0, 90.0, bin_deg):
             m = front & (th >= t0) & (th < t0 + bin_deg)
             if m.sum() < 5:
+                split.append((t0, None))
                 continue
             ss = np.sort(s[m])
             gaps = np.diff(ss)
             cen = 0.5 * (ss[1:] + ss[:-1])
             inside = (cen > mid_lo) & (cen < mid_hi)
-            split = inside.any() and gaps[inside].max() > notch_gap
-            if split:
-                last_split = t0 + bin_deg
-            elif last_split is not None and t0 >= last_split + 2 * bin_deg:
-                th_notch = last_split                       # 2 bins in a row without a gap
+            split.append((t0, bool(inside.any() and gaps[inside].max() > notch_gap)))
+        # the notch must start in the distal femur (theta < -60); its top is where that split
+        # run ends (2 bins in a row not split). Gaps higher up (patchy proximal edge of the
+        # cartilage, holes) are ignored.
+        th_notch = None
+        run = False
+        clear = 0
+        for t0, sp in split:
+            if sp is None:
+                continue
+            if sp and (run or t0 < -60.0):
+                run, clear = True, 0
+                last = t0 + bin_deg
+            elif run:
+                clear += 1
+                if clear >= 2:
+                    th_notch = last
+                    break
+            elif t0 >= -60.0:
                 break
-        if th_notch is None:                                # no notch found: old behaviour
+        if th_notch is None:                                # no notch: the contact extent
             th_notch = th[contact].min()
-            print("    note: intercondylar notch not found, trochlea = contact region extent")
+            print("    note: intercondylar notch not visible in the cartilage; trochlea goes "
+                  "down to the patella contact (%.0f deg)" % th_notch)
         tro = front & (th >= th_notch)
         # keep the piece connected to the patellofemoral contact (drops posterior bits)
         from scipy.sparse.csgraph import connected_components
@@ -186,6 +202,7 @@ class Model:
         out["cell_force"] = np.zeros((n, 3, 3))
         out["cell_area"] = np.zeros((n, 3, 3))
         out["grid_force_frac"] = np.full(n, np.nan)
+        out["outside_area"] = np.zeros(n)
         fidx = {f: i for i, f in enumerate(self.frames)}
         order = np.argsort(raw["frame"], kind="stable")
         fr_sorted = raw["frame"][order]
@@ -221,6 +238,7 @@ class Model:
             np.add.at(out["cell_force"][i], (row[fac][g], col[fac][g]), F[g])
             np.add.at(out["cell_area"][i], (row[fac][g], col[fac][g]), a[g])
             out["grid_force_frac"][i] = F[g].sum() / F.sum()
+            out["outside_area"][i] = a[~g].sum()
         with np.errstate(invalid="ignore", divide="ignore"):
             out["cell_press"] = np.where(out["cell_area"] > 0, out["cell_force"] / out["cell_area"], 0)
             tot = out["cell_force"].sum((1, 2))[:, None]          # force inside the grid
@@ -267,7 +285,10 @@ def bands(flex, R):
              "cell_force_mean": cf / max(m.sum(), 1),
              "force": float(R["force"][m].mean()) if m.any() else np.nan,
              "area_all_frames": float(R["area"][m].mean()) if m.any() else np.nan,
-             "area": float(ca.sum()),                       # area shown in the figures
+             # area shown in the figures: sum of the mean cell areas (+ the mean area of the
+             # contact outside the grid, femur only: condyles at deep flexion)
+             "area": float(ca.sum() + (np.mean(R["outside_area"][m][R["outside_area"][m] > 0])
+                                       if (R["outside_area"][m] > 0).any() else 0.0)),
              "contact_frac": float(c.sum() / max(m.sum(), 1))}
         for k in ("mean_press", "p95", "max_press"):
             d[k] = float(R[k][c].mean()) if c.any() else np.nan

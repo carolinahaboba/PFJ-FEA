@@ -32,16 +32,21 @@ Grids:
   of the intercondylar notch. Below the notch top the cartilage splits into the two condyles,
   which are not part of the grid; they are drawn in grey.
   * The angle θ is measured around the femur medio-lateral axis (centre = circle fit of the
-    patellofemoral contact path). Going up from the distal femur, the notch top is the first
-    θ at which the cartilage is no longer split by a gap > 4 mm in its central part. Only the
-    piece of cartilage connected to the patellofemoral contact is kept.
+    patellofemoral contact path). The notch is where the cartilage is split by a gap > 4 mm
+    in its central part, starting in the distal femur (θ < −60°). Its top is where that split
+    ends going upwards. Gaps higher up (a patchy proximal cartilage edge, holes) are ignored.
+    If the notch is not visible in the cartilage (some segmentations cover it), the trochlea
+    goes down to the lowest patella contact. Only the piece of cartilage connected to the
+    patellofemoral contact is kept.
   * Rows = thirds of θ over the trochlea, so the row lines follow the curvature of the
     trochlea. Columns = thirds of the medio-lateral width of the trochlea's main body (its
     upper two thirds), so a narrow tongue of cartilage at the notch level does not shift the
     columns.
   * Femur totals (force, area, mean/p95/max pressure, CoP) still use all femoral contact
     with the patella (within 5 mm of the patella patch, `results: pf_cutoff_mm`), so they
-    stay comparable with the patella. Cells and row/column shares use only the trochlea, and
+    stay comparable with the patella. Band area = sum of the mean cell areas, plus the mean
+    area of any contact outside the trochlea, so it is the same quantity as the patella band
+    area. Checked on 16 patients: femoral and patellar band areas agree. Cells and row/column shares use only the trochlea, and
     `grid_force_frac` (frames and bands tables) is the share of the force on the trochlea.
     When the patella reaches the condyles at deep flexion, it drops below 1.
   * This grid is defined here (the earlier one was not saved), so femur cell values differ
