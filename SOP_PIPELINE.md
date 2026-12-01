@@ -138,26 +138,25 @@ the same extraction and the same result definitions, femur axes and colour scale
 
 To re-make the comparison without re-extracting the hand-built `.odb`: add `--skip-extract`.
 
-**Rebuilding the automated model with the hand-built choices** (to find which one causes a
-difference): add a variant in `<case>\pfj_case.yaml`, e.g.
+**Validation: the automated model with exactly the hand-built choices.** One command reads
+the hand-built job and writes the variant `HandMatch` in `<case>\pfj_case.yaml`:
 ```
-variant_defs:
-  HandMatch:
-    soft_tissue:
-      vi_translate: [6, 0, 3]        # VI instance translation used in CAE
-    femur_csys:
-      axes:                          # the *Transform line of the hand-built .inp
-        x: [-0.9821, 0.1376, 0.1286]
-        y: [-0.1231, -0.9858, 0.1143]
-    plane:
-      gap: 0.42                      # clearance between plane and femoral cartilage (mm)
-    mpfl:
-      femur_point: [-40.8, -27.6, 18.9]
-      patella_point: [-72.8, -76.1, 26.6]
+python -m pfj matchmanual <case> --manual "<hand-built folder>\Job-####.inp"
+python -m pfj all <case> --variants HandMatch --cpus 18
+python -m pfj compare <case> --variants HandMatch --manual "<case>\pfj_out\compare\manual_OUT"
 ```
-then `python -m pfj all <case> --variants HandMatch --cpus 18` and
-`python -m pfj compare <case> --variants HandMatch --manual "<hand-built folder>" --skip-extract`
-(→ `pfj_out\compare\HandMatch\`). Delete lines to test one choice at a time.
+`matchmanual` takes from the hand-built `.inp`:
+* the exact tendon and VI nodes, including any move of the TENDON-1 / VI-1 instance;
+* the patella position, if it was moved;
+* the femur axes (`*Transform`);
+* the exact tibial plane;
+* the MPFL nodes.
+
+It prints what was changed by hand (e.g. "VI: instance moved in CAE: translation [-5, 0, 2]"),
+and it checks that the femur and patella meshes are the same. It also lists loads,
+connector stiffnesses, contact stiffness and materials of the hand-built model, so you can
+check them; these are the same in the template. The last line (`compare`) uses the hand-built
+CSVs extracted earlier. If they don't exist yet, give the hand-built `.odb` folder instead.
 
 ---
 

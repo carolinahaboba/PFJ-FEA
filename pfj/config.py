@@ -32,6 +32,7 @@ DEFAULTS = {
         "tendon_thickness": 3.0, "quad_thickness": 3.0,
         "vi_translate": None,    # [x, y, z] mm (scan axes): move the whole VI, like translating
                                  # the VI instance in Abaqus/CAE
+        "from_inp": None,        # validation: take tendon + VI nodes from a hand-built job .inp
     },
     "femur_csys": {
         "x_axis": "epicondyles",       # "epicondyles" (3D) or "axial" (projected on scan axial plane)
@@ -49,7 +50,8 @@ DEFAULTS = {
     },
     "plane": {
         "gap": 0.0,                    # mm between plane and lowest femoral cartilage node
-        "half_length": [80.0, 82.5],   # profile extent (mm) behind / in front of the cartilage centre
+        "half_length": [80.0, 82.5],
+        "point": None, "normal": None,  # validation: exact plane of a hand-built job   # profile extent (mm) behind / in front of the cartilage centre
     },
     "mpfl": {
         "n_wires": 3, "spacing": 1.75, "patella_band": 3.0,

@@ -14,6 +14,8 @@
   fix-pfcartilage  troubleshooting 2: distorted patellar/femoral cartilage elements
   fix-penetration  troubleshooting 3: patella inside the femur at the start
                    (all: add --check-only to only look; see docs/TROUBLESHOOTING.md)
+  matchmanual  validation: variant HandMatch = automatic model with the manual choices of a
+           hand-built job:  matchmanual <case> --manual "<hand-built Job-####.inp>"
   compare  hand-built model vs automated model:  compare <case> --manual "<folder or .odb>"
 
 Options
@@ -314,6 +316,25 @@ def cmd_fix_penetration(case, a):
     print("\nCheck qc_model.png, then:  python -m pfj run \"%s\"" % case)
 
 
+def cmd_matchmanual(case, a):
+    """Validation: variant HandMatch = the automatic model with the manual choices of a
+    hand-built job (tendon/VI, patella position, femur axes, plane, MPFL)."""
+    from . import match_manual
+    if not a.manual or not a.manual.lower().endswith(".inp"):
+        raise SystemExit('matchmanual needs --manual "<hand-built Job-####.inp>"')
+    cfg = config.load_case(case)
+    var, rep, _ = match_manual.match(cfg, a.manual)
+    print("Hand-built job %s compared with case %s:" % (a.manual, cfg["id"]))
+    for line in rep:
+        print("  " + line)
+    name = a.variant_name or "HandMatch"
+    path = match_manual.write_variant(cfg["case_dir"], name, var)
+    print("\nVariant %s written in %s" % (name, path))
+    print("Next:\n  python -m pfj all \"%s\" --variants %s\n  python -m pfj compare \"%s\" "
+          "--variants %s --manual \"<hand-built .odb, or pfj_out\\compare\\manual_OUT>\""
+          % (case, name, case, name))
+
+
 def cmd_compare(case, a):
     """Hand-built model (its .odb or its extraction CSVs) vs the automated model."""
     from . import compare
@@ -399,7 +420,8 @@ def cmd_cae(case, a):
 COMMANDS = {"build": cmd_build, "run": cmd_run, "post": cmd_post, "sculpt": cmd_sculpt,
             "softtissue": cmd_softtissue, "cae": cmd_cae, "compare": cmd_compare,
             "fixsurface": cmd_fixsurface, "fix-condyles": cmd_fix_condyles,
-            "fix-pfcartilage": cmd_fix_pfcartilage, "fix-penetration": cmd_fix_penetration}
+            "fix-pfcartilage": cmd_fix_pfcartilage, "fix-penetration": cmd_fix_penetration,
+            "matchmanual": cmd_matchmanual}
 NEEDS_SIDE = {"build", "softtissue", "all", "fixsurface", "fix-penetration"}
 
 
@@ -439,6 +461,7 @@ def main(argv=None):
                     help="fix-pfcartilage: smooth only the patellar cartilage")
     ap.add_argument("--clearance", type=float, default=0.1,
                     help="fix-penetration: gap left after moving the patella (mm, default 0.1)")
+    ap.add_argument("--variant-name", help="matchmanual: name of the variant (default HandMatch)")
     ap.add_argument("--manual", help="compare: folder (or .odb) of the hand-built model")
     ap.add_argument("--patient", help="report: patient label")
     ap.add_argument("--group", help="report: group label shown on the figures")

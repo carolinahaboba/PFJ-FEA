@@ -33,6 +33,13 @@ def build_soft_tissue(cfg, points):
     tib = io.stl_points(f["tibia_stl"])
     fem_c = io.stl_points(f["femur_cart_stl"])
     soft = soft_tissue.build(points, pat, tib, fem_c, cfg["soft_tissue"])
+    src = cfg["soft_tissue"].get("from_inp")
+    if src:                                   # validation: exact tendon/VI of a hand-built job
+        from .match_manual import soft_tissue_from_inp
+        nT, nN, _ = soft["tendon"].shape
+        hand = soft_tissue_from_inp(src, nT, nN)
+        soft["tendon"], soft["vi"] = hand["tendon"], hand["vi"]
+        log("  tendon + VI node positions taken from the hand-built job %s" % src)
     t = cfg["soft_tissue"].get("vi_translate")
     if t:
         soft["vi"] = soft["vi"] + np.asarray(t, float)
@@ -108,7 +115,8 @@ def build_model(cfg):
                                                         pat_skin_xyz, csys, pat_mass[1], side, mo)
     log("  MPFL wires (patella node -> femur node): %s" % mpfl)
 
-    plane = landmarks.place_plane(soft["plane_points"], fem_cart_xyz, csys, cfg["plane"]["gap"])
+    plane = landmarks.place_plane(soft["plane_points"], fem_cart_xyz, csys, cfg["plane"]["gap"],
+                                  point=cfg["plane"].get("point"), normal=cfg["plane"].get("normal"))
     log("Tibial plane: normal %s, moved %.2f mm from the ST.m points, gap to cartilage %.3f mm"
         % (np.round(plane["normal"], 4), plane["shift_from_points"], plane["min_gap"]))
 
@@ -167,6 +175,7 @@ def write_report(cfg, model, path):
          % (cfg["soft_tissue"]["vi_source"], cfg["soft_tissue"]["vi_ap_shift"],
             cfg["soft_tissue"]["raise_muscle_new"]),
          "VI translated             : %s" % (cfg["soft_tissue"].get("vi_translate") or "no"),
+         "tendon + VI from          : %s" % (cfg["soft_tissue"].get("from_inp") or "ST.m port"),
          "patella translated        : %s" % ((cfg.get("patella") or {}).get("translate") or "no"),
          "articular surface repair  : %s" % ("; ".join(
              "%s removed %d faces" % (k, sum(model[k].surface_fixes.values()))

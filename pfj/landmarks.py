@@ -117,16 +117,23 @@ def mpfl_nodes(fem_skin_ids, fem_skin_xyz, pat_skin_ids, pat_skin_xyz, csys, pat
     return list(zip(p_nodes, f_nodes)), f_anchor, p_anchor
 
 
-def place_plane(p3, fem_cart_xyz, csys, gap=0.0):
+def place_plane(p3, fem_cart_xyz, csys, gap=0.0, point=None, normal=None):
     """Tibial plane through the 3 ST.m points, then moved along its normal until it just
     touches the femoral cartilage mesh (the SOP's Face-to-Face clearance tuning).
+    point + normal (validation against a hand-built model): use exactly that plane.
 
     Returns origin, rotation matrix (columns = local x, y, z in global), normal."""
-    n = unit(np.cross(p3[1] - p3[0], p3[2] - p3[0]))
+    if point is not None and normal is not None:
+        p3 = np.asarray([point], float)
+        n = unit(np.asarray(normal, float))
+    else:
+        n = unit(np.cross(p3[1] - p3[0], p3[2] - p3[0]))
     if (fem_cart_xyz.mean(0) - p3[0]) @ n < 0:
         n = -n
     d = (fem_cart_xyz - p3[0]) @ n
     shift = d.min() - gap                          # move plane up (or down) to the cartilage
+    if point is not None and normal is not None:
+        shift = 0.0
     p0 = p3[0] + shift * n
     xl = csys["y"] - (csys["y"] @ n) * n           # profile along antero-posterior
     xl = unit(xl)
