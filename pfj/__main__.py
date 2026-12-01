@@ -368,13 +368,20 @@ def cmd_compare(case, a):
     if not a.manual:
         raise SystemExit('compare needs --manual "<folder with the hand-built .odb or its CSVs>"')
     cfg0 = config.load_case(case)
-    vs = [config.variant_cfg(cfg0, n) for n in variants_of(cfg0, a.variants)]
+    vs = []
+    for n in variants_of(cfg0, a.variants):
+        try:
+            vs.append(config.variant_cfg(cfg0, n))
+        except KeyError:                          # not defined any more, but results exist
+            if not os.path.isdir(os.path.join(cfg0["out_root"], n)):
+                raise
+            x = dict(config.variant_cfg(cfg0, "NoTTO"))
+            x.update(variant=n, out_dir=os.path.join(cfg0["out_root"], n),
+                     job="Job-%s_%s" % (cfg0["id"], n))
+            vs.append(x)
     v = vs[0]
     base = os.path.join(v["out_root"], "compare")          # hand-built extraction lives here
     names = [x["variant"] for x in vs]
-    cmp_dir = base if names == ["NoTTO"] else os.path.join(base, "_".join(names))
-    os.makedirs(cmp_dir, exist_ok=True)
-
     # automatic models: CSVs from `post`, or extract them now
     autos = []
     for x in vs:
@@ -388,6 +395,21 @@ def cmd_compare(case, a):
                                  "--variants %s  first" % (x["variant"], x["variant"]))
             _extract(x, x["out_dir"])
         autos.append(("Auto" if x["variant"] == "NoTTO" else x["variant"], out, x))
+    for item in (a.add or []):                         # models from other folders
+        if "=" not in item:
+            raise SystemExit('--add needs  Name=<folder>, e.g. --add "AutoAuto=C:\\...\\case_2"')
+        name, _, folder = item.partition("=")
+        folder = os.path.abspath(folder.strip().strip('"'))
+        cands = [folder, os.path.join(folder, "OUT"),
+                 os.path.join(folder, "pfj_out", "NoTTO", "OUT")]
+        hit = next((c for c in cands if _has_csvs(c)), None)
+        if hit is None:
+            raise SystemExit("No extraction CSVs for %s in %s (looked in %s). Run  python -m pfj "
+                             "post  on that folder first." % (name, folder, ", ".join(cands)))
+        autos.append((name.strip(), hit, v))
+        names.append(name.strip())
+    cmp_dir = base if names == ["NoTTO"] else os.path.join(base, "_".join(names))
+    os.makedirs(cmp_dir, exist_ok=True)
     meta = json.load(open(os.path.join(v["out_dir"], "pfj_meta.json")))
 
     # hand-built model: CSV folder (as-is) or .odb (extracted with the same scripts/settings)
@@ -500,6 +522,9 @@ def main(argv=None):
                     help="pick: only save an image of the points (no window)")
     ap.add_argument("--variant-name", help="matchmanual: name of the variant (default HandMatch)")
     ap.add_argument("--manual", help="compare: folder (or .odb) of the hand-built model")
+    ap.add_argument("--add", action="append",
+                    help='compare: extra model from another folder, "Name=<case or CSV folder>" '
+                         "(can be repeated)")
     ap.add_argument("--patient", help="report: patient label")
     ap.add_argument("--group", help="report: group label shown on the figures")
     ap.add_argument("--out", help="report: output folder")

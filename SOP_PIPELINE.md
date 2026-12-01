@@ -165,6 +165,12 @@ python -m pfj compare <case> --variants NoTTO,HandMatch,AutoPoints --manual "<ca
 ```
 → `pfj_out\compare\NoTTO_HandMatch_AutoPoints\`. The curves and bars show all the models,
 and the summary gives each model's % difference and r against the hand-built one.
+A model that was built in **another patient folder** (e.g. a copy of the case made to test
+picked points) is added with `--add "Name=<that folder>"`; repeat `--add` for more:
+```
+python -m pfj compare <case> --variants NoTTO,HandMatch --manual "<case>\pfj_out\compare\manual_OUT" --add "AutoAuto=<other folder>"
+```
+(`post` must have been run in that folder; its `pfj_out\NoTTO\OUT` is used.)
 `AutoPoints` is a built-in variant: the landmark points are the picker's automatic proposals
 (no Slicer, no editing). Build and run it with
 `python -m pfj all <case> --variants AutoPoints --cpus 18`.
