@@ -28,12 +28,28 @@ Grids:
   medial/lateral columns mirrored (the old `ML_GLOBAL` default was only right for left knees);
   the analysis detects this from the patella–femur contact movement and flips it, printing a
   note. New models get `ML_GLOBAL` from the knee side automatically.
-* **Femur trochlea**: patellofemoral region = femoral facets in contact within 5 mm of the
-  patella contact patch at least once (`results: pf_cutoff_mm`). Rows = thirds of the angle
-  around the femur medio-lateral axis (centre = circle fit of the region, so the rows follow
-  the curvature of the trochlea); columns = thirds of the medio-lateral extent.
-  This grid is defined here (the earlier one was not saved), so femur cell values differ
-  slightly from the old decks; the patella values are the same.
+* **Femur trochlea**: the anterior femoral cartilage from its proximal edge down to the top
+  of the intercondylar notch. Below the notch top the cartilage splits into the two condyles,
+  which are not part of the grid; they are drawn in grey.
+  * The angle θ is measured around the femur medio-lateral axis (centre = circle fit of the
+    patellofemoral contact path). Going up from the distal femur, the notch top is the first
+    θ at which the cartilage is no longer split by a gap > 4 mm in its central part. Only the
+    piece of cartilage connected to the patellofemoral contact is kept.
+  * Rows = thirds of θ over the trochlea, so the row lines follow the curvature of the
+    trochlea. Columns = thirds of the medio-lateral width of the trochlea's main body (its
+    upper two thirds), so a narrow tongue of cartilage at the notch level does not shift the
+    columns.
+  * Femur totals (force, area, mean/p95/max pressure, CoP) still use all femoral contact
+    with the patella (within 5 mm of the patella patch, `results: pf_cutoff_mm`), so they
+    stay comparable with the patella. Cells and row/column shares use only the trochlea, and
+    `grid_force_frac` (frames and bands tables) is the share of the force on the trochlea.
+    When the patella reaches the condyles at deep flexion, it drops below 1.
+  * This grid is defined here (the earlier one was not saved), so femur cell values differ
+    from the old decks; the patella values are the same.
+* **Drawing**: cell colours and grid lines are drawn from smooth grid coordinates. The
+  patella lines are exactly straight, and the trochlea row lines are smooth curves. Outlines
+  are smoothed. The numbers come from the facets: a facet belongs to the cell that contains
+  its centre.
 
 Layout: patella book view, medial on the left; femur from the front, medial on the right,
 GIF view tilted 0.8 × flexion (rounded to 5°), windows 0° (0–45°) and 55° (45–90°); left knees

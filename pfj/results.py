@@ -16,10 +16,13 @@ Definitions (same as the lab decks):
                    contact; band area = sum of those mean cell areas; force = mean over all
                    band frames; mean pressure / p95 = mean over band frames with contact
 Grids (3x3): patella from extract_grid_pressure.py (row 0 distal .. 2 proximal,
-col 0 medial .. 2 lateral). Femur trochlea: patellofemoral region = femur facets in
-contact within `pf_cutoff_mm` of the patella contact patch at least once; rows = thirds of
-the angle around the femur medio-lateral axis (centre = circle fit of the region), cols =
-thirds of the medio-lateral extent. Same row/col convention as the patella.
+col 0 medial .. 2 lateral). Femur trochlea: the anterior femoral cartilage from its proximal
+edge down to the top of the intercondylar notch (the condyles below are not in the grid);
+rows = thirds of the angle around the femur medio-lateral axis (centre = circle fit of the
+patellofemoral contact path), cols = thirds of the medio-lateral width of the trochlea body.
+Same row/col convention as the patella. Femur totals (force, area, p95, CoP) still use all
+femoral contact with the patella (within `pf_cutoff_mm` of the patella patch); cells and
+shares only the part on the trochlea; grid_force_frac = share of the force on the trochlea.
 """
 import csv
 import glob
@@ -82,31 +85,84 @@ class Model:
         self._femur_grid(femur_axes)
 
     # ------------------------------------------------------------------ femur grid
-    def _femur_grid(self, axes):
+    def _femur_grid(self, axes, notch_gap=4.0, bin_deg=2.0):
+        """Trochlea grid. The trochlea is the anterior femoral cartilage from its proximal edge
+        down to the top of the intercondylar notch (below it the cartilage splits into the two
+        condyles, which are not part of the grid).
+          angle theta around the femur medio-lateral axis (centre = circle fit of the
+            patellofemoral contact path): proximal = large theta, distal = small theta
+          notch top = going up from the distal femur, the first angle at which the cartilage is
+            no longer split by a gap > notch_gap mm in its central part
+          rows = thirds of theta over the trochlea, cols = thirds of the medio-lateral width of
+            its main body (upper two thirds)."""
         if axes is None:                          # scan (LPS) axes: x = patient right
             axes = {"x": [-1.0, 0, 0], "y": [0, -1.0, 0], "z": [0, 0, 1.0]}
         x, y, z = (np.asarray(axes[k], float) for k in "xyz")
         self.fx, self.fy, self.fz = x, y, z
         self.lateral = x if self.side == "R" else -x          # x points to patient right
-        region = np.unique(self.fem_raw["facet"])
-        if len(region) == 0:
+        contact = np.unique(self.fem_raw["facet"])
+        if len(contact) == 0:
             raise SystemExit("No femur-patella contact in the CSVs of %s (all CPRESS = 0). The "
                              "extraction read the wrong surface/instance or the model has no "
                              "contact output - see inspect_contacts." % self.folder)
-        self.fem_region = region
-        P = self.fem_xyz[region]
-        u, w = P @ y, P @ z
-        A = np.column_stack([u, w, np.ones_like(u)])
-        sol = np.linalg.lstsq(A, -(u ** 2 + w ** 2), rcond=None)[0]
+        X = self.fem_xyz
+        u, w = X @ y, X @ z
+        A = np.column_stack([u[contact], w[contact], np.ones(len(contact))])
+        sol = np.linalg.lstsq(A, -(u[contact] ** 2 + w[contact] ** 2), rcond=None)[0]
         cu, cw = -sol[0] / 2, -sol[1] / 2
-        th = np.degrees(np.arctan2(self.fem_xyz @ z - cw, self.fem_xyz @ y - cu))
-        s = self.fem_xyz @ self.lateral
+        th = np.degrees(np.arctan2(w - cw, u - cu))           # 0 = anterior, +90 = proximal
+        s = X @ self.lateral
+        # notch top: scan theta upwards from the distal femur (-90 deg)
+        front = (th > -135) & (th < 120)
+        s_lo, s_hi = np.percentile(s[contact], [2, 98])
+        mid_lo, mid_hi = s_lo + 0.2 * (s_hi - s_lo), s_lo + 0.8 * (s_hi - s_lo)
+        th_notch = None
+        last_split = None
+        for t0 in np.arange(-110.0, 90.0, bin_deg):
+            m = front & (th >= t0) & (th < t0 + bin_deg)
+            if m.sum() < 5:
+                continue
+            ss = np.sort(s[m])
+            gaps = np.diff(ss)
+            cen = 0.5 * (ss[1:] + ss[:-1])
+            inside = (cen > mid_lo) & (cen < mid_hi)
+            split = inside.any() and gaps[inside].max() > notch_gap
+            if split:
+                last_split = t0 + bin_deg
+            elif last_split is not None and t0 >= last_split + 2 * bin_deg:
+                th_notch = last_split                       # 2 bins in a row without a gap
+                break
+        if th_notch is None:                                # no notch found: old behaviour
+            th_notch = th[contact].min()
+            print("    note: intercondylar notch not found, trochlea = contact region extent")
+        tro = front & (th >= th_notch)
+        # keep the piece connected to the patellofemoral contact (drops posterior bits)
+        from scipy.sparse.csgraph import connected_components
+        from scipy.spatial import cKDTree
+        idx = np.nonzero(tro)[0]
+        spacing = np.sqrt(np.median(self.fem_area))
+        pairs = cKDTree(X[idx]).query_pairs(2.0 * spacing, output_type="ndarray")
+        from scipy import sparse
+        G = sparse.coo_matrix((np.ones(len(pairs)), (pairs[:, 0], pairs[:, 1])),
+                              shape=(len(idx), len(idx)))
+        _, lab = connected_components(G, directed=False)
+        hit = np.isin(idx, contact)
+        best = np.bincount(lab[hit]).argmax() if hit.any() else np.bincount(lab).argmax()
+        region = idx[lab == best]
+        self.fem_region = region
+        self.fem_notch_deg = float(th_notch)
         t0, t1 = th[region].min(), th[region].max()
-        s0, s1 = s[region].min(), s[region].max()
+        # columns: thirds of the width of the main body of the trochlea (upper two thirds), so
+        # a narrow lateral/medial tongue at the notch level does not shift the columns
+        body = region[th[region] > t0 + (t1 - t0) / 3]
+        s0, s1 = np.percentile(s[body], [0.5, 99.5])
         self.fem_pd = (th - t0) / (t1 - t0)
         self.fem_ml = (s - s0) / (s1 - s0)
-        self.fem_row = np.clip((self.fem_pd * 3).astype(int), 0, 2)
-        self.fem_col = np.clip((self.fem_ml * 3).astype(int), 0, 2)
+        inreg = np.zeros(len(X), bool)
+        inreg[region] = True
+        self.fem_in_grid = inreg
+        self.fem_row = np.where(inreg, np.clip((self.fem_pd * 3).astype(int), 0, 2), -1)
+        self.fem_col = np.where(inreg, np.clip((self.fem_ml * 3).astype(int), 0, 2), -1)
         self.fem_circle = (cu, cw, t0, t1)
 
     # ------------------------------------------------------------------ metrics
@@ -129,6 +185,7 @@ class Model:
         out["top5_xyz"] = np.full((n, 3), np.nan)
         out["cell_force"] = np.zeros((n, 3, 3))
         out["cell_area"] = np.zeros((n, 3, 3))
+        out["grid_force_frac"] = np.full(n, np.nan)
         fidx = {f: i for i, f in enumerate(self.frames)}
         order = np.argsort(raw["frame"], kind="stable")
         fr_sorted = raw["frame"][order]
@@ -160,11 +217,13 @@ class Model:
             out["top5_pd"][i] = (at * pdn[fac[top]]).sum() / at.sum()
             out["top5_ml"][i] = (at * mln[fac[top]]).sum() / at.sum()
             out["top5_xyz"][i] = (at[:, None] * disp[fac[top]]).sum(0) / at.sum()
-            np.add.at(out["cell_force"][i], (row[fac], col[fac]), F)
-            np.add.at(out["cell_area"][i], (row[fac], col[fac]), a)
+            g = row[fac] >= 0                                    # facets inside the grid
+            np.add.at(out["cell_force"][i], (row[fac][g], col[fac][g]), F[g])
+            np.add.at(out["cell_area"][i], (row[fac][g], col[fac][g]), a[g])
+            out["grid_force_frac"][i] = F[g].sum() / F.sum()
         with np.errstate(invalid="ignore", divide="ignore"):
             out["cell_press"] = np.where(out["cell_area"] > 0, out["cell_force"] / out["cell_area"], 0)
-            tot = out["force"][:, None]
+            tot = out["cell_force"].sum((1, 2))[:, None]          # force inside the grid
             out["row_share"] = np.where(tot > 0, out["cell_force"].sum(2) / tot, np.nan)
             out["col_share"] = np.where(tot > 0, out["cell_force"].sum(1) / tot, np.nan)
         for k in ("cop_pd", "cop_ml", "top5_pd", "top5_ml"):
@@ -214,6 +273,8 @@ def bands(flex, R):
             d[k] = float(R[k][c].mean()) if c.any() else np.nan
         for k in ("cop_pd", "cop_ml", "top5_pd", "top5_ml"):
             d[k] = float(np.nanmean(R[k][m])) if np.isfinite(R[k][m]).any() else np.nan
+        d["grid_force_frac"] = (float(np.nanmean(R["grid_force_frac"][c])) if c.any()
+                                else np.nan)
         d["row_share"] = np.nanmean(R["row_share"][c], 0) if c.any() else np.full(3, np.nan)
         d["col_share"] = np.nanmean(R["col_share"][c], 0) if c.any() else np.full(3, np.nan)
         d["mask"] = m
@@ -232,12 +293,12 @@ def write_tables(models, out_dir, patient):
     share_cols = ",".join("share_%s" % r for r in ROWS) + "," + ",".join("share_%s" % c for c in COLS)
     fr.write("patient,variant,side,region,frame,flex_angle,force_N,area_mm2,mean_press_MPa,"
              "p95_MPa,max_press_MPa,cop_pd_norm,cop_ml_norm,top5_pd_norm,top5_ml_norm,"
-             "cop_pd_norm_s5,cop_ml_norm_s5,top5_pd_norm_s5,top5_ml_norm_s5,%s\n" % share_cols)
+             "cop_pd_norm_s5,cop_ml_norm_s5,top5_pd_norm_s5,top5_ml_norm_s5,%s,grid_force_frac\n" % share_cols)
     ce.write("patient,variant,side,region,frame,flex_angle,row,col,row_name,col_name,force_N,"
              "area_mm2,press_MPa\n")
     bd.write("patient,variant,side,region,band,n_frames,n_contact_frames,force_N,area_cells_mm2,"
              "area_mean_mm2,mean_press_MPa,p95_MPa,"
-             "max_press_MPa,cop_pd_norm,cop_ml_norm,top5_pd_norm,top5_ml_norm,%s\n" % share_cols)
+             "max_press_MPa,cop_pd_norm,cop_ml_norm,top5_pd_norm,top5_ml_norm,%s,grid_force_frac\n" % share_cols)
     bc.write("patient,variant,side,region,band,row,col,row_name,col_name,press_MPa,"
              "press_pooled_MPa,mean_area_mm2,mean_force_N\n")
     g = lambda x: "" if x is None or (isinstance(x, float) and np.isnan(x)) else "%.6g" % x
@@ -248,7 +309,7 @@ def write_tables(models, out_dir, patient):
                 vals = [R[k][i] for k in ("force", "area", "mean_press", "p95", "max_press",
                                           "cop_pd", "cop_ml", "top5_pd", "top5_ml", "cop_pd_s",
                                           "cop_ml_s", "top5_pd_s", "top5_ml_s")]
-                vals += list(R["row_share"][i]) + list(R["col_share"][i])
+                vals += list(R["row_share"][i]) + list(R["col_share"][i]) + [R["grid_force_frac"][i]]
                 fr.write("%s,%s,%s,%s,%d,%.4f,%s\n" % (patient, var, M.side, reg, f, M.flex[i],
                                                       ",".join(g(v) for v in vals)))
                 for r in range(3):
@@ -261,7 +322,7 @@ def write_tables(models, out_dir, patient):
                 name = "%d-%d" % (b["lo"], b["hi"])
                 vals = [b[k] for k in ("force", "area", "area_all_frames", "mean_press", "p95",
                                        "max_press", "cop_pd", "cop_ml", "top5_pd", "top5_ml")]
-                vals += list(b["row_share"]) + list(b["col_share"])
+                vals += list(b["row_share"]) + list(b["col_share"]) + [b["grid_force_frac"]]
                 bd.write("%s,%s,%s,%s,%s,%d,%d,%s\n" % (patient, var, M.side, reg, name,
                                                         b["n_frames"], b["n_contact_frames"],
                                                         ",".join(g(v) for v in vals)))
@@ -275,10 +336,9 @@ def write_tables(models, out_dir, patient):
     for f in (fr, ce, bd, bc):
         f.close()
     with open(os.path.join(out_dir, "femur_grid_%s.csv" % patient), "w") as f:
-        f.write("patient,variant,facet,pd_norm,ml_norm,row,col,in_pf_region\n")
+        f.write("patient,variant,facet,pd_norm,ml_norm,row,col,in_trochlea\n")
         for var, M in models.items():
-            inreg = np.zeros(len(M.fem_pd), bool)
-            inreg[M.fem_region] = True
+            inreg = M.fem_in_grid
             for j in range(len(M.fem_pd)):
                 f.write("%s,%s,%d,%.5f,%.5f,%d,%d,%d\n" % (patient, var, j, M.fem_pd[j],
                                                           M.fem_ml[j], M.fem_row[j],
@@ -315,8 +375,9 @@ def analyse(folders, side, patient, out_dir, femur_axes=None, pf_cutoff_mm=5.0, 
         M.metrics = {r: M.region_frames(r) for r in ("patella", "femur")}
         M.bands = {r: bands(M.flex, M.metrics[r]) for r in ("patella", "femur")}
         models[var] = M
-        print("  %-8s %d frames, flexion %.1f -> %.1f deg, femur PF region %d facets"
-              % (var, len(M.frames), M.flex.min(), M.flex.max(), len(M.fem_region)))
+        print("  %-8s %d frames, flexion %.1f -> %.1f deg, trochlea %d facets (notch top at "
+              "%.0f deg)" % (var, len(M.frames), M.flex.min(), M.flex.max(), len(M.fem_region),
+                             M.fem_notch_deg))
     write_tables(models, out_dir, patient)
     print("  tables -> %s" % out_dir)
     if make_figures:

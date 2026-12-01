@@ -35,6 +35,32 @@ def colour_max(models):
 
 
 # --------------------------------------------------------------------------- rasters
+def _smooth_mask(mask, sigma=2.0):
+    """Mask with a smooth border (removes the facet 'staircase' of the outline)."""
+    from scipy.ndimage import gaussian_filter
+    return gaussian_filter(mask.astype(float), sigma) > 0.5
+
+
+def _fields(view, pts2d, pd, ml):
+    """Grid coordinates (0..1) at every pixel, interpolated from the facet centres, so cells
+    and grid lines follow the geometry smoothly instead of facet by facet."""
+    from scipy.interpolate import LinearNDInterpolator
+    from scipy.ndimage import gaussian_filter
+    q = np.column_stack([view.X.ravel(), view.Y.ravel()])
+    out = []
+    for val in (pd, ml):
+        f = LinearNDInterpolator(pts2d, val)(q).reshape(view.X.shape)
+        bad = np.isnan(f)
+        if bad.any():                                   # outside the hull: nearest value
+            d, k = cKDTree(pts2d).query(q[bad.ravel()])
+            f[bad] = val[k]
+        out.append(gaussian_filter(f, 1.5))
+    view.pd_field, view.ml_field = out
+    inside = view.mask
+    view.prow = np.where(inside, np.clip((view.pd_field * 3).astype(int), 0, 2), -1)
+    view.pcol = np.where(inside, np.clip((view.ml_field * 3).astype(int), 0, 2), -1)
+
+
 class PatellaView:
     def __init__(self, M, px=0.25):
         self.xy = np.column_stack([M.pat["ml_mm"], M.pat["pd_mm"]])
@@ -45,10 +71,18 @@ class PatellaView:
         X, Y = np.meshgrid(gx, gy)
         d, idx = cKDTree(self.xy).query(np.column_stack([X.ravel(), Y.ravel()]))
         spacing = np.median(cKDTree(self.xy).query(self.xy, k=2)[0][:, 1])
-        self.mask = (d < 1.6 * spacing).reshape(X.shape)
+        self.mask = _smooth_mask((d < 1.6 * spacing).reshape(X.shape))
         self.fac = idx.reshape(X.shape)
         self.extent = (gx[0], gx[-1], gy[0], gy[-1])
         self.X, self.Y = X, Y
+        self.any = self.mask
+        # the patella grid is linear in mm: exact straight lines
+        A = np.column_stack([self.xy, np.ones(len(self.xy))])
+        Q = np.column_stack([X.ravel(), Y.ravel(), np.ones(X.size)])
+        self.pd_field = (Q @ np.linalg.lstsq(A, M.pat["pd_norm"], rcond=None)[0]).reshape(X.shape)
+        self.ml_field = (Q @ np.linalg.lstsq(A, M.pat["ml_norm"], rcond=None)[0]).reshape(X.shape)
+        self.prow = np.where(self.mask, np.clip((self.pd_field * 3).astype(int), 0, 2), -1)
+        self.pcol = np.where(self.mask, np.clip((self.ml_field * 3).astype(int), 0, 2), -1)
 
     def project(self, p):
         return p[..., 0], p[..., 1]
@@ -63,8 +97,8 @@ class FemurView:
         P = M.fem_xyz
         h, v, dep = P @ self.right, P @ self.up, P @ self.cam
         reg = M.fem_region
-        lo = np.array([h[reg].min(), v[reg].min()]) - 4
-        hi = np.array([h[reg].max(), v[reg].max()]) + 4
+        lo = np.array([h[reg].min() - 4, v[reg].min() - 14])     # room for the condyles below
+        hi = np.array([h[reg].max() + 4, v[reg].max() + 4])
         nx = int((hi[0] - lo[0]) / px) + 1
         ny = int((hi[1] - lo[1]) / px) + 1
         ix = np.round((h - lo[0]) / px).astype(int)
@@ -84,16 +118,17 @@ class FemurView:
             win = ok.copy()
             win[ok] = dep[ok] >= D[y[ok], x[ok]]
             F[y[win], x[win]] = np.nonzero(win)[0]
-        self.any = F >= 0
         inreg = np.zeros(len(P), bool)
         inreg[reg] = True
-        self.fac = np.where(self.any, F, 0)
-        self.mask = self.any & inreg[self.fac]
-        self.row, self.col = M.fem_row, M.fem_col
+        fac = np.where(F >= 0, F, 0)
+        self.any = _smooth_mask(F >= 0)
+        self.mask = _smooth_mask((F >= 0) & inreg[fac]) & self.any
         self.extent = (lo[0], lo[0] + (nx - 1) * px, lo[1], lo[1] + (ny - 1) * px)
         gx = np.linspace(self.extent[0], self.extent[1], nx)
         gy = np.linspace(self.extent[2], self.extent[3], ny)
         self.X, self.Y = np.meshgrid(gx, gy)
+        vis = np.unique(F[(F >= 0) & inreg[fac]])                # trochlea facets in view
+        _fields(self, np.column_stack([h[vis], v[vis]]), M.fem_pd[vis], M.fem_ml[vis])
 
     def project(self, p):
         return p @ self.right, p @ self.up
@@ -105,17 +140,16 @@ def _draw(ax, view, cell_vals, vmax, cmap, cell_area=None, marks=None, paths=Non
     if femur:
         rgb[view.any] = OTHER_RGB
     rgb[view.mask] = EMPTY_RGB
-    r = view.row[view.fac]
-    c = view.col[view.fac]
-    vals = cell_vals[r, c]
+    r, c = view.prow, view.pcol
+    vals = np.where(view.mask, cell_vals[np.maximum(r, 0), np.maximum(c, 0)], -1.0)
     hot = view.mask & (vals >= EMPTY)
     rgb[hot] = np.array(cmap(np.clip(vals[hot] / vmax, 0, 1)))[:, :3]
-    ax.imshow(rgb, origin="lower", extent=view.extent, interpolation="nearest")
-    # grid lines and outline
-    rr = np.where(view.mask, r, np.nan).astype(float)
-    cc = np.where(view.mask, c, np.nan).astype(float)
-    ax.contour(view.X, view.Y, rr, levels=[0.5, 1.5], colors="0.55", linewidths=0.6)
-    ax.contour(view.X, view.Y, cc, levels=[0.5, 1.5], colors="0.55", linewidths=0.6)
+    ax.imshow(rgb, origin="lower", extent=view.extent, interpolation="bilinear")
+    # grid lines (smooth: thirds of the grid coordinates) and outline
+    pdf = np.where(view.mask, view.pd_field, np.nan)
+    mlf = np.where(view.mask, view.ml_field, np.nan)
+    ax.contour(view.X, view.Y, pdf, levels=[1 / 3, 2 / 3], colors="0.55", linewidths=0.7)
+    ax.contour(view.X, view.Y, mlf, levels=[1 / 3, 2 / 3], colors="0.55", linewidths=0.7)
     ax.contour(view.X, view.Y, view.mask.astype(float), levels=[0.5], colors=OUTLINE,
                linewidths=1.8)
     fs = 8 if small else 9
@@ -153,14 +187,17 @@ def _draw(ax, view, cell_vals, vmax, cmap, cell_area=None, marks=None, paths=Non
 
 def _labels(ax, view, femur, fs=7.5):
     x0, x1, y0, y1 = view.extent
-    cols = COLS[::-1] if femur else COLS                 # femur: lateral on the left
     names = {"medial": "med", "central": "cen", "lateral": "lat"}
-    for k, name in enumerate(cols):
-        ax.text(x0 + (k + 0.5) * (x1 - x0) / 3, y1 + 0.04 * (y1 - y0), names[name], ha="center",
-                va="bottom", fontsize=fs, color="0.3")
+    for k, name in enumerate(COLS):                      # positions = real column centres
+        m = view.pcol == k
+        if m.any():
+            ax.text(view.X[m].mean(), y1 + 0.04 * (y1 - y0), names[name], ha="center",
+                    va="bottom", fontsize=fs, color="0.3")
     for k, name in enumerate(("dist", "mid", "prox")):
-        ax.text(x0 - 0.04 * (x1 - x0), y0 + (k + 0.5) * (y1 - y0) / 3, name, ha="right",
-                va="center", fontsize=fs, color="0.3")
+        m = view.prow == k
+        if m.any():
+            ax.text(x0 - 0.04 * (x1 - x0), view.Y[m].mean(), name, ha="right",
+                    va="center", fontsize=fs, color="0.3")
 
 
 def _tilt_gif(flex):
