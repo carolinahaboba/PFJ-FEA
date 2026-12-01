@@ -5,3 +5,4 @@ matplotlib>=3.1
 pillow>=6
 # optional: pyyaml (a small built-in reader is used otherwise)
 # optional: netCDF4 (only for HDF5-type .e files; scipy reads Sculpt's normal .e)
+# optional: point picker (python -m pfj pick) -> python -m pip install pyvista

@@ -42,6 +42,7 @@ DEFAULTS = {
         "axes": None,                  # {x: [..], y: [..]} use these axes directly (e.g. the
                                        # *Transform line of a hand-built model); z = x cross y
     },
+    "picking": {},                     # overrides of the point proposals (see pfj/picker.py)
     "mesh": {
         "repair_articular": False,     # troubleshooting: `python -m pfj fixsurface <case>` sets it
     },
@@ -235,7 +236,11 @@ def resolve(cfg):
     subdirs = {norm(x): os.path.join(d, x) for x in os.listdir(d)
                if os.path.isdir(os.path.join(d, x))}
     for key, folder in cfg["points"].items():
-        p = subdirs.get(norm(folder)) if folder else None
+        if folder and ("/" in folder or "\\" in folder):          # e.g. picked_points/RF
+            p = os.path.join(d, *re.split(r"[\\/]", folder))
+            p = p if os.path.isdir(p) else None
+        else:
+            p = subdirs.get(norm(folder)) if folder else None
         has = p and (glob.glob(os.path.join(p, "*.fcsv")) or glob.glob(os.path.join(p, "*.json")))
         pts[key] = p if has else None
     cfg["point_dirs"] = pts

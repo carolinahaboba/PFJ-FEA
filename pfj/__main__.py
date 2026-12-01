@@ -14,6 +14,7 @@
   fix-pfcartilage  troubleshooting 2: distorted patellar/femoral cartilage elements
   fix-penetration  troubleshooting 3: patella inside the femur at the start
                    (all: add --check-only to only look; see docs/TROUBLESHOOTING.md)
+  pick     pick / edit the landmark points on the segmentations (3D window, needs pyvista)
   matchmanual  validation: variant HandMatch = automatic model with the manual choices of a
            hand-built job:  matchmanual <case> --manual "<hand-built Job-####.inp>"
   compare  hand-built model vs automated model:  compare <case> --manual "<folder or .odb>"
@@ -335,6 +336,31 @@ def cmd_matchmanual(case, a):
           % (case, name, case, name))
 
 
+def cmd_pick(case, a):
+    """Pick / edit the landmark points on the segmentations (3D window)."""
+    from . import picker
+    try:
+        import pyvista  # noqa: F401
+    except ImportError:
+        raise SystemExit("The point picker needs pyvista. Install it once with:\n"
+                         "  python -m pip install pyvista")
+    cfg = config.load_case(case)
+    bones = picker.load_bones(cfg)
+    saved = picker.saved_points(cfg["case_dir"])
+    start = saved or picker.proposals(bones, cfg.get("picking"))
+    previous = picker.slicer_points(cfg["case_dir"])
+    print("Starting from %s" % ("the points saved last time" if saved else "the automatic proposal"))
+    if previous:
+        print("Dark dots = the previous (Slicer) points %s" % sorted(previous))
+    if a.image:
+        d = os.path.join(cfg["out_root"])
+        os.makedirs(d, exist_ok=True)
+        path = picker.image(cfg, start, os.path.join(d, "points_preview.png"), previous)
+        print("Image saved: %s" % path)
+        return
+    picker.interactive(cfg, start, previous)
+
+
 def cmd_compare(case, a):
     """Hand-built model (its .odb or its extraction CSVs) vs the automated model."""
     from . import compare
@@ -421,7 +447,7 @@ COMMANDS = {"build": cmd_build, "run": cmd_run, "post": cmd_post, "sculpt": cmd_
             "softtissue": cmd_softtissue, "cae": cmd_cae, "compare": cmd_compare,
             "fixsurface": cmd_fixsurface, "fix-condyles": cmd_fix_condyles,
             "fix-pfcartilage": cmd_fix_pfcartilage, "fix-penetration": cmd_fix_penetration,
-            "matchmanual": cmd_matchmanual}
+            "matchmanual": cmd_matchmanual, "pick": cmd_pick}
 NEEDS_SIDE = {"build", "softtissue", "all", "fixsurface", "fix-penetration"}
 
 
@@ -461,6 +487,8 @@ def main(argv=None):
                     help="fix-pfcartilage: smooth only the patellar cartilage")
     ap.add_argument("--clearance", type=float, default=0.1,
                     help="fix-penetration: gap left after moving the patella (mm, default 0.1)")
+    ap.add_argument("--image", action="store_true",
+                    help="pick: only save an image of the points (no window)")
     ap.add_argument("--variant-name", help="matchmanual: name of the variant (default HandMatch)")
     ap.add_argument("--manual", help="compare: folder (or .odb) of the hand-built model")
     ap.add_argument("--patient", help="report: patient label")

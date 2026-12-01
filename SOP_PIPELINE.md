@@ -52,6 +52,26 @@ git pull
 VM and VL points are **not needed** (only the VI is built, from the RF points). If old
 folders have them they are only used to warn if the left/right you type looks wrong.
 
+**Points without Slicer (optional):** pick them on the segmentations instead:
+```
+python -m pip install pyvista          (once per computer)
+python -m pfj pick <case>
+```
+A 3D window opens with the bones and cartilage.
+* The 16 points (RF, INFPAT, SUPPAT, TIBTUB) start from an automatic proposal, or from the
+  points you saved last time.
+* Drag the spheres with the left mouse button. Bone points land on the bone surface. The
+  patellar tendon and the VI are rebuilt and shown each time you release a point.
+* Your previous Slicer points, if the folders exist, are shown as small dark dots.
+* Click **SAVE**. The points go to `<case>\picked_points\` (Slicer `.fcsv` format, plus an
+  image `picked_points.png`), and `pfj_case.yaml` is set to use them. The Slicer folders are
+  not changed.
+* To edit later: run `pick` again, which starts from the saved points.
+* To go back to the Slicer points: delete the `points:` lines in `pfj_case.yaml`.
+
+`python -m pfj pick <case> --image` only saves a picture of the current points
+(`pfj_out\points_preview.png`).
+
 The patient name used for all files is taken from the STL names (the part before
 `_FEM-B`), e.g. `138904641170_FEM-B.stl` → `Job-138904641170`.
 
