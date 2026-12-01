@@ -19,6 +19,8 @@ DEFAULTS = {
         "VM": "VM", "VL": "VL",
     },
     "soft_tissue": {            # ST.m parameters (defaults = ST.m)
+        "geometry": "stm",      # "stm": as ST.m (points steer the structures);
+                                # "points": tendon/VI start and end exactly on the point rows
         "vi_source": "auto",    # "RF" (VI = RF shifted), "VI" (own VI folder), "auto"
         "vi_ap_shift": None,    # null -> 10 mm if VI is built from RF points, 0 if from VI points
         "transl_pat": 0.0, "transl_pat_ap": 0.0,
@@ -87,7 +89,8 @@ DEFAULTS = {
     "variant_defs": {
         "NoTTO": {},
         "TTO": {"soft_tissue": {"tto_anterior_mm": 10.0}},
-        "AutoPoints": {"points_source": "proposal"},   # landmark points = picker proposals
+        "AutoPoints": {"points_source": "proposal",    # landmark points = picker proposals,
+                       "soft_tissue": {"geometry": "points"}},   # structures exactly on them
     },
     "results": {"pf_cutoff_mm": 5.0, "group": "", "patient_label": None, "figures": True},
     "sculpt": {"sculpt": "sculpt", "epu": "epu", "processors": 14, "cell_size": 0.8,

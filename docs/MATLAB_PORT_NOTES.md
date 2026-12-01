@@ -19,3 +19,19 @@ Kept exactly as ST.m (so new models are comparable with old ones); each can be c
 Not ported (only used for RF/VM/VL, which the model does not use): the anterior 40 % SUPPAT
 split for RF, VM/VL patella regions, all RF/VM/VL parts. The Insall-Salvati estimate is
 printed in the build report.
+
+## `soft_tissue: geometry: points` (not in ST.m)
+With the default `geometry: stm` the points only steer the structures, as in ST.m:
+* **tendon:** PCA direction of INFPAT+TIBTUB, width 0.7 × their spread, from the
+  patella-hull entry to the mean TIBTUB height;
+* **VI:** patella end fitted on the patella vertices near SUPPAT, proximal end = RF + 10 mm
+  up + 10 mm back.
+
+With `geometry: points` (set by the point picker, and used by the AutoPoints variant) every
+row is the straight line through its points:
+* tendon strand i runs from the INFPAT row to the TIBTUB row;
+* VI strand i runs from the SUPPAT row to the RF row.
+
+There is no width scaling and no extra shift. The hand-built cohort and the validations used
+`geometry: stm`.
+

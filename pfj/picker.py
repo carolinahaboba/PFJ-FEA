@@ -3,9 +3,10 @@
     python -m pfj pick <case>            interactive 3D window (pyvista)
     python -m pfj pick <case> --image    only save an image of the current/proposed points
 
-All four point sets (4 points each) start from an automatic proposal, or from the points
-saved last time. Drag the spheres to edit them. The patellar tendon and the VI are rebuilt
-and shown every time a point is released. Save with the S key: the points are written as
+Each point set is a straight row of 4 evenly spaced points with 3 handles (two ends + the
+middle, which moves the whole row). It starts from an automatic proposal, or from the points
+saved last time. The patellar tendon and the VI start and end exactly on the rows
+(soft_tissue: geometry: points) and are rebuilt every time a handle is released. Save with the S key: the points are written as
 Slicer-style .fcsv files in <case>/picked_points/<SET>/, and pfj_case.yaml is pointed to
 them. The original Slicer folders are not touched; delete the `points:` lines in
 pfj_case.yaml to use them again.
@@ -96,14 +97,34 @@ def snap(name, p, trees):
     return trees[b][1][k].copy()
 
 
-def build_preview(pts, bones, cfg):
+def build_preview(pts, bones, cfg, geometry="points"):
     """Patellar tendon + VI from the current points (same code as the build)."""
     p = dict(cfg["soft_tissue"])
     p["vi_source"] = "RF"
+    p["geometry"] = geometry
     if p.get("vi_ap_shift") is None:
         p["vi_ap_shift"] = 10.0
     sorted_pts = {k: v[np.argsort(v[:, 2], kind="stable")] for k, v in pts.items()}
     return soft_tissue.build(sorted_pts, bones["patella"], bones["tibia"], bones["femur_cart"], p)
+
+
+def proposals_rows(bones, cfg):
+    """Proposals for geometry: points - the rows sit exactly where the ST.m construction
+    (from the rule-based proposals) starts and ends the tendon and the VI:
+      INFPAT / TIBTUB = patella / tibia end of the tendon, SUPPAT / RF = patella / proximal
+      end of the VI. 4 points evenly spaced between the first and last strand."""
+    raw = proposals(bones, cfg.get("picking"))
+    st = build_preview(raw, bones, cfg, geometry="stm")
+    ends = {"INFPAT": st["tendon"][:, 0], "TIBTUB": st["tendon"][:, -1],
+            "SUPPAT": st["vi"][:, 0], "RF": st["vi"][:, -1]}
+    return {k: np.linspace(v[0], v[-1], 4) for k, v in ends.items()}
+
+
+def auto_points(bones, cfg):
+    """Automatic points for the current geometry mode (used by the AutoPoints variant)."""
+    if cfg["soft_tissue"].get("geometry", "stm") == "points":
+        return proposals_rows(bones, cfg)
+    return proposals(bones, cfg.get("picking"))
 
 
 # --------------------------------------------------------------------------- files
@@ -185,11 +206,12 @@ def _lines(arr):
 
 
 def _scene(pl, M):
-    pl.add_mesh(M["femur"], color="#e8e2d6", opacity=1.0, smooth_shading=True)
-    pl.add_mesh(M["femur_cart"], color="#8fb8c9", opacity=0.6, smooth_shading=True)
-    pl.add_mesh(M["patella"], color="#e8e2d6", smooth_shading=True)
-    pl.add_mesh(M["patella_cart"], color="#8fb8c9", opacity=0.6, smooth_shading=True)
-    pl.add_mesh(M["tibia"], color="#e8e2d6", opacity=0.9, smooth_shading=True)
+    """Bones semi-transparent: the tendon/VI rows that start inside a bone stay visible."""
+    pl.add_mesh(M["femur"], color="#e8e2d6", opacity=0.55, smooth_shading=True)
+    pl.add_mesh(M["femur_cart"], color="#8fb8c9", opacity=0.35, smooth_shading=True)
+    pl.add_mesh(M["patella"], color="#e8e2d6", opacity=0.45, smooth_shading=True)
+    pl.add_mesh(M["patella_cart"], color="#8fb8c9", opacity=0.35, smooth_shading=True)
+    pl.add_mesh(M["tibia"], color="#e8e2d6", opacity=0.45, smooth_shading=True)
 
 
 def _camera_front(pl, bones):
@@ -199,8 +221,14 @@ def _camera_front(pl, bones):
     pl.camera.up = (0, 0, 1)
 
 
+def _row_mesh(pts):
+    import pyvista as pv
+    a, b = soft_tissue.row_ends(pts)
+    return pv.Line(a, b)
+
+
 def image(cfg, pts, path, previous=None, size=(1500, 900)):
-    """Front and side view of the points + tendon/VI preview, saved as PNG."""
+    """Front and side view of the point rows + tendon/VI, saved as PNG."""
     import pyvista as pv
     bones = load_bones(cfg)
     M = meshes(cfg)
@@ -212,10 +240,11 @@ def image(cfg, pts, path, previous=None, size=(1500, 900)):
         pl.add_mesh(_lines(st["tendon"]), color="#7b3f00", line_width=2)
         pl.add_mesh(_lines(st["vi"]), color="#b8860b", line_width=2)
         for s in SETS:
-            pl.add_mesh(pv.PolyData(pts[s]).glyph(geom=pv.Sphere(radius=1.6), scale=False),
+            pl.add_mesh(pv.PolyData(pts[s]).glyph(geom=pv.Sphere(radius=1.4), scale=False),
                         color=COLORS[s])
+            pl.add_mesh(_row_mesh(pts[s]), color=COLORS[s], line_width=4)
             if previous and s in previous:
-                pl.add_mesh(pv.PolyData(previous[s]).glyph(geom=pv.Sphere(radius=1.0),
+                pl.add_mesh(pv.PolyData(previous[s]).glyph(geom=pv.Sphere(radius=0.9),
                                                            scale=False), color="#333333")
         _camera_front(pl, bones)
         if view == "side":
@@ -234,37 +263,43 @@ def image(cfg, pts, path, previous=None, size=(1500, 900)):
 
 
 def interactive(cfg, start, previous=None, _test=False):
-    """Draggable spheres; tendon/VI rebuilt on release. Buttons: SAVE, RESET."""
+    """Each row (RF, INFPAT, SUPPAT, TIBTUB) has 3 handles: the two ends (width and
+    orientation) and the middle (moves the whole row). The 4 points of a row are always
+    evenly spaced on the straight line between its ends. Tendon/VI rebuilt on release."""
     import pyvista as pv
     bones = load_bones(cfg)
     M = meshes(cfg)
     trees = {b: (cKDTree(bones[b]), bones[b]) for b in ("patella", "tibia")}
-    prop = proposals(bones, cfg.get("picking"))
-    pts = {s: start[s].astype(float).copy() for s in SETS}
-    order = [(s, i) for s in SETS for i in range(4)]
+    prop = proposals_rows(bones, cfg)
+    ends = {s: [np.array(e) for e in soft_tissue.row_ends(start[s])] for s in SETS}
+    order = [(s, k) for s in SETS for k in ("a", "b", "mid")]
     pl = pv.Plotter(window_size=(1400, 950), off_screen=_test,
                     title="PFJ-FEA - landmark points (case %s)" % cfg["id"])
     _scene(pl, M)
     actors = {}
 
+    def pts_now():
+        return {s: np.linspace(ends[s][0], ends[s][1], 4) for s in SETS}
+
     def redraw():
-        for k in ("tendon", "vi"):
-            if k in actors:
-                pl.remove_actor(actors[k])
+        P = pts_now()
+        for s in SETS:
+            pl.add_mesh(pv.PolyData(P[s]).glyph(geom=pv.Sphere(radius=1.0), scale=False),
+                        color=COLORS[s], name="pts_" + s)
+            pl.add_mesh(_row_mesh(P[s]), color=COLORS[s], line_width=4, name="row_" + s)
         try:
-            st = build_preview(pts, bones, cfg)
-            actors["tendon"] = pl.add_mesh(_lines(st["tendon"]), color="#7b3f00", line_width=3)
-            actors["vi"] = pl.add_mesh(_lines(st["vi"]), color="#b8860b", line_width=3)
+            st = build_preview(P, bones, cfg)
+            pl.add_mesh(_lines(st["tendon"]), color="#7b3f00", line_width=3, name="tendon")
+            pl.add_mesh(_lines(st["vi"]), color="#b8860b", line_width=3, name="vi")
             msg = "tendon + VI updated"
         except Exception as e:                                   # keep the window alive
             msg = "cannot build tendon/VI with these points: %s" % e
-        actors["msg"] = pl.add_text(msg, position="lower_left", font_size=9, name="msg")
+        pl.add_text(msg, position="lower_left", font_size=9, name="msg")
 
     widgets = []
 
     def project(s, point):
-        """Bone points land on the bone surface along the viewing direction (what you see
-        is where it goes); nearest surface point if the line misses the bone."""
+        """Row ends on a bone land on its surface along the viewing direction."""
         b = BONE[s]
         if b is None:
             return np.asarray(point, float)
@@ -276,34 +311,51 @@ def interactive(cfg, start, previous=None, _test=False):
             return hits[np.argmin(np.linalg.norm(hits - cam, axis=1))]   # visible side
         return snap(s, point, trees)
 
+    def place_handles(s):
+        base = SETS.index(s) * 3
+        widgets[base].SetCenter(ends[s][0])
+        widgets[base + 1].SetCenter(ends[s][1])
+        widgets[base + 2].SetCenter(0.5 * (ends[s][0] + ends[s][1]))
+
     def moved(point, idx, widget):
-        s, i = order[idx]
-        q = project(s, np.asarray(point))
-        pts[s][i] = q
-        widget.SetCenter(q)
+        s, k = order[idx]
+        point = np.asarray(point, float)
+        if k == "mid":                                     # move the whole row
+            delta = point - 0.5 * (ends[s][0] + ends[s][1])
+            ends[s] = [ends[s][0] + delta, ends[s][1] + delta]
+        else:
+            ends[s][0 if k == "a" else 1] = project(s, point)
+        place_handles(s)
         redraw()
 
-    centers = np.vstack([pts[s] for s in SETS])
-    colors = [COLORS[s] for s, _ in order]
-    w = pl.add_sphere_widget(callback=moved, center=centers, radius=1.8, color=colors,
+    centers, colors = [], []
+    for s in SETS:
+        centers += [ends[s][0], ends[s][1], 0.5 * (ends[s][0] + ends[s][1])]
+        colors += [COLORS[s]] * 3
+    w = pl.add_sphere_widget(callback=moved, center=np.array(centers), radius=1.8, color=colors,
                              pass_widget=True, test_callback=False)
     widgets.extend(w if isinstance(w, list) else [w])
+    for s in SETS:                                           # middle handle: white
+        widgets[SETS.index(s) * 3 + 2].GetSphereProperty().SetColor(1, 1, 1)
     if previous:
         for s, v in previous.items():
-            pl.add_mesh(pv.PolyData(v).glyph(geom=pv.Sphere(radius=1.0), scale=False),
+            pl.add_mesh(pv.PolyData(v).glyph(geom=pv.Sphere(radius=0.9), scale=False),
                         color="#333333")
 
     def save():
-        d = write_points(cfg["case_dir"], pts)
-        image(cfg, pts, os.path.join(d, "picked_points.png"), previous)
+        P = pts_now()
+        d = write_points(cfg["case_dir"], P)
+        config.set_case_value(cfg["case_dir"], "soft_tissue", "geometry", "points")
+        image(cfg, P, os.path.join(d, "picked_points.png"), previous)
         pl.add_text("SAVED in %s - you can close the window" % d, position="upper_right",
                     font_size=10, name="saved", color="green")
-        print("Saved points in %s (and pfj_case.yaml now uses them)" % d)
+        print("Saved points in %s (pfj_case.yaml now uses them, with soft_tissue: geometry: "
+              "points)" % d)
 
     def reset():
-        for k, (s, i) in enumerate(order):
-            pts[s][i] = prop[s][i]
-            widgets[k].SetCenter(prop[s][i])
+        for s in SETS:
+            ends[s] = [np.array(e) for e in soft_tissue.row_ends(prop[s])]
+            place_handles(s)
         redraw()
 
     def button(fn, label, y, color):
@@ -316,12 +368,13 @@ def interactive(cfg, start, previous=None, _test=False):
     if previous:
         legend.append(["previous (Slicer)", "#333333"])
     pl.add_legend(legend, bcolor="white", size=(0.16, 0.2), loc="upper left")
-    pl.add_text("Drag the spheres with the left mouse button - tendon and VI update on release.\n"
-                "Rotate: left-drag on empty space; zoom: wheel. Close the window when done "
-                "(only SAVE writes the points).", position="upper_right", font_size=9)
+    pl.add_text("Each row: drag an END sphere to change width/direction, the WHITE middle "
+                "sphere to move the whole row.\nTendon and VI start/end exactly on the rows "
+                "and update on release. Rotate: left-drag on empty space; zoom: wheel.",
+                position="upper_right", font_size=9)
     redraw()
     _camera_front(pl, bones)
     if _test:                                    # automated test: no window
-        return {"plotter": pl, "widgets": widgets, "pts": pts, "save": save, "reset": reset,
-                "moved": moved, "bones": bones}
+        return {"plotter": pl, "widgets": widgets, "pts": pts_now, "ends": ends, "save": save,
+                "reset": reset, "moved": moved, "bones": bones}
     pl.show()

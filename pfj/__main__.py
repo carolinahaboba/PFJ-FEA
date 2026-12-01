@@ -347,7 +347,7 @@ def cmd_pick(case, a):
     cfg = config.load_case(case)
     bones = picker.load_bones(cfg)
     saved = picker.saved_points(cfg["case_dir"])
-    start = saved or picker.proposals(bones, cfg.get("picking"))
+    start = saved or picker.proposals_rows(bones, cfg)
     previous = picker.slicer_points(cfg["case_dir"])
     print("Starting from %s" % ("the points saved last time" if saved else "the automatic proposal"))
     if previous:

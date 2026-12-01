@@ -15,7 +15,7 @@ def log(msg):
 def read_points(cfg):
     if cfg.get("points_source") == "proposal":           # e.g. variant AutoPoints
         from . import picker
-        pts = picker.proposals(picker.load_bones(cfg), cfg.get("picking"))
+        pts = picker.auto_points(picker.load_bones(cfg), cfg)
         log("  landmark points: automatic proposals on the segmentations (no Slicer, no editing)")
         return pts
     config.check_points(cfg)
@@ -64,8 +64,9 @@ def build_model(cfg):
     if cfg["soft_tissue"].get("tto_anterior_mm"):
         log("  TTO: tendon insertion moved %.1f mm anterior" % cfg["soft_tissue"]["tto_anterior_mm"])
 
-    log("Soft tissue (ST.m port: patellar tendon + VI from %s points)"
-        % cfg["soft_tissue"]["vi_source"])
+    log("Soft tissue (%s: patellar tendon + VI from %s points)"
+        % ("exactly between the point rows" if cfg["soft_tissue"].get("geometry") == "points"
+           else "ST.m port", cfg["soft_tissue"]["vi_source"]))
     soft = build_soft_tissue(cfg, points)
     log("  Insall-Salvati ratio (ST.m estimate): %.2f" % soft["insall_salvati"])
 
@@ -176,9 +177,11 @@ def write_report(cfg, model, path):
     pl = model["plane"]
     L = ["PFJ-FEA build report - case %s" % cfg["id"], "=" * 50,
          "knee side                 : %s" % model["side"],
-         "VI built from             : %s points (AP shift %.1f mm, raise %.1f mm)"
-         % (cfg["soft_tissue"]["vi_source"], cfg["soft_tissue"]["vi_ap_shift"],
-            cfg["soft_tissue"]["raise_muscle_new"]),
+         ("tendon / VI geometry      : exactly between the point rows (geometry: points)"
+          if cfg["soft_tissue"].get("geometry") == "points" else
+          "VI built from             : %s points (AP shift %.1f mm, raise %.1f mm)"
+          % (cfg["soft_tissue"]["vi_source"], cfg["soft_tissue"]["vi_ap_shift"],
+             cfg["soft_tissue"]["raise_muscle_new"])),
          "VI translated             : %s" % (cfg["soft_tissue"].get("vi_translate") or "no"),
          "tendon + VI from          : %s" % (cfg["soft_tissue"].get("from_inp") or "ST.m port"),
          "landmark points           : %s" % ("automatic proposals" if cfg.get("points_source")

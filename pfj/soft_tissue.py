@@ -1,5 +1,8 @@
 """Python port of ST.m: patellar tendon + quadriceps (VI) membranes and the tibial plane points.
 
+geometry: stm (default) follows ST.m; geometry: points builds the tendon and VI exactly
+between the picked point rows (build_from_rows).
+
 Only the structures used in the model are built (patellar tendon and VI). RF/VM/VL are not
 built. Every number and step follows ST.m so models stay comparable with the MATLAB ones;
 the few places where ST.m does something odd are kept by default and listed in
@@ -152,8 +155,47 @@ def insall_salvati(pat_pts, tib_pts):
     return tend / pat_len
 
 
+def row_ends(pts):
+    """A row of picked points -> its two ends on the best-fit straight line (ordered along
+    the scan x axis, so tendon/VI strands of both rows are paired in the same order)."""
+    pts = np.asarray(pts, float)
+    c = pts.mean(0)
+    d = np.linalg.svd(pts - c)[2][0]
+    if d[0] < 0:
+        d = -d
+    t = (pts - c) @ d
+    return c + t.min() * d, c + t.max() * d
+
+
+def row(pts, n):
+    """n points evenly spaced on the straight row through the picked points."""
+    a, b = row_ends(pts)
+    return np.linspace(a, b, n)
+
+
+def build_from_rows(points, pat_pts, tib_pts, fem_cart_pts, p):
+    """geometry: points - the structures start and end exactly on the picked rows:
+      patellar tendon  strand i from the INFPAT row to the TIBTUB row
+      VI               strand i from the SUPPAT row to the RF row (RF = proximal end of the VI)
+    Each row is the straight line through its points (width = the row length, no scaling,
+    no extra shifts)."""
+    nT = p["num_tendons"]
+    nN = mround_int(p["num_nodes_old"] * p["raise_muscle_new"] / p["raise_muscle"])
+    tib = points["TIBTUB"].copy()
+    tib[:, 1] -= p.get("tto_anterior_mm", 0.0)            # TTO: anterior = -y in LPS
+    tendon = np.array([np.linspace(a, b, nN)
+                       for a, b in zip(row(points["INFPAT"], nT), row(tib, nT))])
+    src = "VI" if p.get("vi_source", "RF").upper() == "VI" else "RF"
+    vi = np.array([np.linspace(a, b, nN)
+                   for a, b in zip(row(points["SUPPAT"], nT), row(points[src], nT))])
+    return {"tendon": tendon, "vi": vi, "plane_points": plane_points(fem_cart_pts),
+            "insall_salvati": insall_salvati(pat_pts, tib_pts), "params": dict(p)}
+
+
 def build(points, pat_pts, tib_pts, fem_cart_pts, p):
     """points: dict with RF (and optionally VI), INFPAT, SUPPAT, TIBTUB arrays (LPS, mm)."""
+    if p.get("geometry", "stm") == "points":
+        return build_from_rows(points, pat_pts, tib_pts, fem_cart_pts, p)
     p = dict(p)
     p["num_nodes"] = mround_int(p["num_nodes_old"] * p["raise_muscle_new"] / p["raise_muscle"])
     tp, tap = p["transl_pat"], p["transl_pat_ap"]

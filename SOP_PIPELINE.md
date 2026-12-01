@@ -57,20 +57,33 @@ folders have them they are only used to warn if the left/right you type looks wr
 python -m pip install pyvista          (once per computer)
 python -m pfj pick <case>
 ```
-A 3D window opens with the bones and cartilage.
-* The 16 points (RF, INFPAT, SUPPAT, TIBTUB) start from an automatic proposal, or from the
-  points you saved last time.
-* Drag the spheres with the left mouse button. Bone points land on the bone surface. The
-  patellar tendon and the VI are rebuilt and shown each time you release a point.
+A 3D window opens with the bones (semi-transparent) and the cartilage. There are 4 rows:
+
+| Row | Marks |
+|---|---|
+| **INFPAT** | patella end of the patellar tendon |
+| **TIBTUB** | tibia end of the patellar tendon |
+| **SUPPAT** | patella end of the VI |
+| **RF** | proximal end of the VI |
+
+* The tendon and VI start and end **exactly** on these rows: the width is the row length,
+  and the length runs from row to row.
+* Each row is a straight line of 4 evenly spaced points with 3 handles. Drag an **end**
+  sphere to change width or direction. Drag the **white middle** sphere to move the whole
+  row. Row ends on a bone land on its surface.
+* The tendon and VI are rebuilt and shown each time you release a handle.
+* The rows start from an automatic proposal, placed where the `ST.m` construction starts and
+  ends the tendon and VI, or from the points you saved last time.
 * Your previous Slicer points, if the folders exist, are shown as small dark dots.
 * Click **SAVE**. The points go to `<case>\picked_points\` (Slicer `.fcsv` format, plus an
-  image `picked_points.png`), and `pfj_case.yaml` is set to use them. The Slicer folders are
-  not changed.
-* To edit later: run `pick` again, which starts from the saved points.
-* To go back to the Slicer points: delete the `points:` lines in `pfj_case.yaml`.
+  image `picked_points.png`). `pfj_case.yaml` is set to use them, with
+  `soft_tissue: geometry: points` (the structures exactly between the rows). The Slicer
+  folders are not changed.
+* To edit later: run `pick` again.
+* To go back to the Slicer points and the `ST.m` construction: delete the `points:` and
+  `soft_tissue: geometry: points` lines in `pfj_case.yaml`.
 
-`python -m pfj pick <case> --image` only saves a picture of the current points
-(`pfj_out\points_preview.png`).
+`python -m pfj pick <case> --image` only saves a picture (`pfj_out\points_preview.png`).
 
 The patient name used for all files is taken from the STL names (the part before
 `_FEM-B`), e.g. `138904641170_FEM-B.stl` → `Job-138904641170`.
