@@ -362,26 +362,33 @@ def cmd_pick(case, a):
 
 
 def cmd_compare(case, a):
-    """Hand-built model (its .odb or its extraction CSVs) vs the automated model."""
+    """Hand-built model (its .odb or its extraction CSVs) vs one or more automatic variants:
+    compare <case> --manual <...> [--variants NoTTO,HandMatch,AutoPoints]"""
     from . import compare
     if not a.manual:
         raise SystemExit('compare needs --manual "<folder with the hand-built .odb or its CSVs>"')
-    v = config.variant_cfg(config.load_case(case), variants_of(config.load_case(case),
-                                                                a.variants)[0])
-    meta_p = os.path.join(v["out_dir"], "pfj_meta.json")
-    if not os.path.exists(meta_p):
-        raise SystemExit("%s not found: run build / run for this case first" % meta_p)
-    meta = json.load(open(meta_p))
+    cfg0 = config.load_case(case)
+    vs = [config.variant_cfg(cfg0, n) for n in variants_of(cfg0, a.variants)]
+    v = vs[0]
     base = os.path.join(v["out_root"], "compare")          # hand-built extraction lives here
-    cmp_dir = base if v["variant"] == "NoTTO" else os.path.join(base, v["variant"])
+    names = [x["variant"] for x in vs]
+    cmp_dir = base if names == ["NoTTO"] else os.path.join(base, "_".join(names))
     os.makedirs(cmp_dir, exist_ok=True)
 
-    # automated model: CSVs from `post`, or extract them now
-    auto = os.path.join(v["out_dir"], "OUT")
-    if not _has_csvs(auto):
-        if not os.path.exists(os.path.join(v["out_dir"], v["job"] + ".odb")):
-            raise SystemExit("No results for the automated model: run  python -m pfj run  first")
-        _extract(v, v["out_dir"])
+    # automatic models: CSVs from `post`, or extract them now
+    autos = []
+    for x in vs:
+        meta_p = os.path.join(x["out_dir"], "pfj_meta.json")
+        if not os.path.exists(meta_p):
+            raise SystemExit("%s not found: build / run variant %s first" % (meta_p, x["variant"]))
+        out = os.path.join(x["out_dir"], "OUT")
+        if not _has_csvs(out):
+            if not os.path.exists(os.path.join(x["out_dir"], x["job"] + ".odb")):
+                raise SystemExit("No results for variant %s: run  python -m pfj run "
+                                 "--variants %s  first" % (x["variant"], x["variant"]))
+            _extract(x, x["out_dir"])
+        autos.append(("Auto" if x["variant"] == "NoTTO" else x["variant"], out, x))
+    meta = json.load(open(os.path.join(v["out_dir"], "pfj_meta.json")))
 
     # hand-built model: CSV folder (as-is) or .odb (extracted with the same scripts/settings)
     m = os.path.abspath(a.manual)
@@ -404,21 +411,23 @@ def cmd_compare(case, a):
                                        os.path.join(work, "pfj_config.py"),
                                        odb=odb, out_dir=manual)
             _extract(v, work)
-    for name, folder in (("hand-built", manual), ("automated", auto)):
+    for name, folder, x in [("hand-built", manual, v)] + autos:
         if _n_contact_rows(folder) == 0:
             print("\nThe %s model has NO contact pressure on the cartilage surfaces read by the "
                   "extraction (patella_contact_raw.csv is empty)." % name)
             work = (os.path.join(base, "manual_extract") if name == "hand-built"
-                    else v["out_dir"])
+                    else x["out_dir"])
             if os.path.exists(os.path.join(work, "pfj_config.py")):
                 _inspect(v, work)
             raise SystemExit("Stopped. Send Claude the file %s"
                              % os.path.join(work, "inspect_contacts.txt"))
-    print("Comparing  Manual = %s\n           Auto   = %s" % (manual, auto))
-    compare.compare(manual, auto, meta["side"], pipeline.patient_label(v), cmp_dir,
-                    femur_axes=meta["femur_axes"], pf_cutoff_mm=v["results"]["pf_cutoff_mm"],
-                    names=("Manual", "Auto"), group=v["results"]["group"],
-                    make_figures=v["results"]["figures"])
+    print("Comparing  Manual = %s" % manual)
+    for n, folder, _ in autos:
+        print("           %-6s = %s" % (n, folder))
+    compare.compare_many([("Manual", manual)] + [(n, f) for n, f, _ in autos], meta["side"],
+                         pipeline.patient_label(v), cmp_dir, femur_axes=meta["femur_axes"],
+                         pf_cutoff_mm=v["results"]["pf_cutoff_mm"], group=v["results"]["group"],
+                         make_figures=v["results"]["figures"])
 
 
 def cmd_sculpt(case, a):

@@ -158,6 +158,17 @@ the same extraction and the same result definitions, femur axes and colour scale
 
 To re-make the comparison without re-extracting the hand-built `.odb`: add `--skip-extract`.
 
+**Several models at once**: give several variants. The first model, the hand-built one, is
+the reference:
+```
+python -m pfj compare <case> --variants NoTTO,HandMatch,AutoPoints --manual "<case>\pfj_out\compare\manual_OUT"
+```
+→ `pfj_out\compare\NoTTO_HandMatch_AutoPoints\`. The curves and bars show all the models,
+and the summary gives each model's % difference and r against the hand-built one.
+`AutoPoints` is a built-in variant: the landmark points are the picker's automatic proposals
+(no Slicer, no editing). Build and run it with
+`python -m pfj all <case> --variants AutoPoints --cpus 18`.
+
 **Validation: the automated model with exactly the hand-built choices.** One command reads
 the hand-built job and writes the variant `HandMatch` in `<case>\pfj_case.yaml`:
 ```

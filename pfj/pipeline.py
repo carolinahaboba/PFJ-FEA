@@ -13,6 +13,11 @@ def log(msg):
 
 
 def read_points(cfg):
+    if cfg.get("points_source") == "proposal":           # e.g. variant AutoPoints
+        from . import picker
+        pts = picker.proposals(picker.load_bones(cfg), cfg.get("picking"))
+        log("  landmark points: automatic proposals on the segmentations (no Slicer, no editing)")
+        return pts
     config.check_points(cfg)
     return {k: io.read_points_folder(d) for k, d in cfg["point_dirs"].items() if d}
 
@@ -176,6 +181,9 @@ def write_report(cfg, model, path):
             cfg["soft_tissue"]["raise_muscle_new"]),
          "VI translated             : %s" % (cfg["soft_tissue"].get("vi_translate") or "no"),
          "tendon + VI from          : %s" % (cfg["soft_tissue"].get("from_inp") or "ST.m port"),
+         "landmark points           : %s" % ("automatic proposals" if cfg.get("points_source")
+                                             == "proposal" else (cfg["point_dirs"].get("RF")
+                                                                 or cfg["point_dirs"].get("VI"))),
          "patella translated        : %s" % ((cfg.get("patella") or {}).get("translate") or "no"),
          "articular surface repair  : %s" % ("; ".join(
              "%s removed %d faces" % (k, sum(model[k].surface_fixes.values()))

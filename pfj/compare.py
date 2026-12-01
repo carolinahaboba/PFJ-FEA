@@ -1,4 +1,5 @@
-"""Compare two models of the same knee (e.g. the hand-built model vs the automated one).
+"""Compare models of the same knee: a reference (normally the hand-built model) and one or
+more others (e.g. automatic, HandMatch, AutoPoints).
 
 Both models go through exactly the same result definitions (results.py), with the same
 femur axes and the same colour scale, so every difference comes from the models and not
@@ -28,6 +29,7 @@ BAND_METRICS = [("force", "N"), ("area", "mm2"), ("mean_press", "MPa"), ("p95", 
                 ("max_press", "MPa"), ("cop_pd", "norm"), ("cop_ml", "norm")]
 GRID = np.arange(0.0, 90.01, 1.0)
 COL_A, COL_B = "#8a8a8a", "#d9734b"
+PALETTE = ["#8a8a8a", "#d9734b", "#2b6cb0", "#2f9e44", "#9c36b5", "#e8a33d"]   # ref first
 
 
 def _on_grid(flex, v):
@@ -65,111 +67,118 @@ def _g(x):
 
 def compare(folder_a, folder_b, side, patient, out_dir, femur_axes=None, pf_cutoff_mm=5.0,
             names=("Manual", "Auto"), group="", make_figures=True):
-    na, nb = names
-    os.makedirs(out_dir, exist_ok=True)
-    models = results.analyse({na: folder_a, nb: folder_b}, side, patient, out_dir,
-                             femur_axes=femur_axes, pf_cutoff_mm=pf_cutoff_mm,
-                             make_figures=make_figures, group=group)
-    A, B = models[na], models[nb]
+    """Two models (kept for compatibility)."""
+    return compare_many([(names[0], folder_a), (names[1], folder_b)], side, patient, out_dir,
+                        femur_axes, pf_cutoff_mm, group, make_figures)
 
-    # ---------------------------------------------------------------- curves
-    curves, summary = {}, []
+
+def compare_many(models_in, side, patient, out_dir, femur_axes=None, pf_cutoff_mm=5.0,
+                 group="", make_figures=True):
+    """models_in: [(name, CSV folder), ...]; the first is the reference."""
+    names = [n for n, _ in models_in]
+    ref = names[0]
+    os.makedirs(out_dir, exist_ok=True)
+    models = results.analyse(dict(models_in), side, patient, out_dir, femur_axes=femur_axes,
+                             pf_cutoff_mm=pf_cutoff_mm, make_figures=make_figures, group=group)
+    A = models[ref]
+
+    curves, summary, band_rows, cell_rows, cell_stats = {}, [], [], [], {}
     for reg in ("patella", "femur"):
         for key, title, unit in METRICS:
-            ca = _on_grid(A.flex, A.metrics[reg][key])
-            cb = _on_grid(B.flex, B.metrics[reg][key])
-            curves[reg, key] = (ca, cb)
-            s = _stats(ca, cb)
-            s.update(region=reg, metric=key, unit=unit, title=title)
-            summary.append(s)
-
-    # ---------------------------------------------------------------- bands
-    band_rows, cell_rows = [], []
-    for reg in ("patella", "femur"):
-        for ba, bb in zip(A.bands[reg], B.bands[reg]):
-            name = "%d-%d" % (ba["lo"], ba["hi"])
-            for key, unit in BAND_METRICS:
-                a, b = ba[key], bb[key]
-                band_rows.append((reg, name, key, unit, a, b, b - a,
-                                  100 * (b - a) / a if a and np.isfinite(a) else np.nan))
-            for r in range(3):
-                for c in range(3):
-                    cell_rows.append((reg, name, r, c, results.ROWS[r], results.COLS[c],
-                                      ba["cell_press"][r, c], bb["cell_press"][r, c]))
-    cells = np.array([(x[6], x[7]) for x in cell_rows], float)
-    cell_stats = {}
-    for reg in ("patella", "femur"):
-        m = np.array([x[0] == reg for x in cell_rows])
-        both = m & ((cells[:, 0] > results.EMPTY) | (cells[:, 1] > results.EMPTY))
-        cell_stats[reg] = _stats(cells[both, 0], cells[both, 1])
-        cell_stats[reg]["agree_contact"] = float(np.mean(
-            (cells[m, 0] > results.EMPTY) == (cells[m, 1] > results.EMPTY)))
+            curves[reg, key] = {n: _on_grid(models[n].flex, models[n].metrics[reg][key])
+                                for n in names}
+    for n in names[1:]:
+        B = models[n]
+        for reg in ("patella", "femur"):
+            for key, title, unit in METRICS:
+                st = _stats(curves[reg, key][ref], curves[reg, key][n])
+                st.update(model=n, region=reg, metric=key, unit=unit, title=title)
+                summary.append(st)
+            pairs = []
+            for ba, bb in zip(A.bands[reg], B.bands[reg]):
+                bname = "%d-%d" % (ba["lo"], ba["hi"])
+                for key, unit in BAND_METRICS:
+                    a, b = ba[key], bb[key]
+                    band_rows.append((n, reg, bname, key, unit, a, b, b - a,
+                                      100 * (b - a) / a if a and np.isfinite(a) else np.nan))
+                for r in range(3):
+                    for c in range(3):
+                        x, y = ba["cell_press"][r, c], bb["cell_press"][r, c]
+                        cell_rows.append((n, reg, bname, r, c, results.ROWS[r], results.COLS[c],
+                                          x, y))
+                        pairs.append((x, y))
+            pairs = np.array(pairs, float)
+            hot = (pairs[:, 0] > results.EMPTY) | (pairs[:, 1] > results.EMPTY)
+            cs = _stats(pairs[hot, 0], pairs[hot, 1])
+            cs["agree_contact"] = float(np.mean((pairs[:, 0] > results.EMPTY)
+                                                == (pairs[:, 1] > results.EMPTY)))
+            cell_stats[n, reg] = cs
 
     # ---------------------------------------------------------------- files
     with open(os.path.join(out_dir, "compare_bands_%s.csv" % patient), "w") as f:
-        f.write("patient,region,band,metric,unit,%s,%s,diff_%s_minus_%s,pct_diff\n"
-                % (na, nb, nb, na))
+        f.write("patient,model,region,band,metric,unit,%s,model_value,diff_model_minus_%s,"
+                "pct_diff\n" % (ref, ref))
         for row in band_rows:
-            f.write("%s,%s,%s,%s,%s,%s\n" % (patient, row[0], row[1], row[2], row[3],
-                                             ",".join(_g(x) for x in row[4:])))
+            f.write("%s,%s,%s,%s,%s,%s,%s\n" % ((patient,) + row[:5]
+                                                + (",".join(_g(x) for x in row[5:]),)))
     with open(os.path.join(out_dir, "compare_cells_%s.csv" % patient), "w") as f:
-        f.write("patient,region,band,row,col,row_name,col_name,press_%s_MPa,press_%s_MPa,diff_MPa\n"
-                % (na, nb))
+        f.write("patient,model,region,band,row,col,row_name,col_name,press_%s_MPa,"
+                "press_model_MPa,diff_MPa\n" % ref)
         for row in cell_rows:
-            f.write("%s,%s,%s,%d,%d,%s,%s,%s,%s,%s\n" % ((patient,) + row[:6] + (
-                _g(row[6]), _g(row[7]), _g(row[7] - row[6]))))
+            f.write("%s,%s,%s,%s,%d,%d,%s,%s,%s,%s,%s\n" % ((patient,) + row[:7] + (
+                _g(row[7]), _g(row[8]), _g(row[8] - row[7]))))
     with open(os.path.join(out_dir, "compare_summary_%s.csv" % patient), "w") as f:
-        f.write("patient,region,metric,unit,n_angles,mean_%s,mean_%s,mean_diff,pct_diff,"
-                "rms_diff,pearson_r\n" % (na, nb))
-        for s in summary:
-            f.write("%s,%s,%s,%s,%d,%s\n" % (patient, s["region"], s["metric"], s["unit"], s["n"],
-                                             ",".join(_g(s[k]) for k in ("mean_a", "mean_b", "diff",
+        f.write("patient,model,region,metric,unit,n_angles,mean_%s,mean_model,mean_diff,pct_diff,"
+                "rms_diff,pearson_r\n" % ref)
+        for st in summary:
+            f.write("%s,%s,%s,%s,%s,%d,%s\n" % (patient, st["model"], st["region"], st["metric"],
+                                                st["unit"], st["n"], ",".join(
+                                                    _g(st[k]) for k in ("mean_a", "mean_b", "diff",
+                                                                        "pct", "rms", "r"))))
+        for (n, reg), st in cell_stats.items():
+            f.write("%s,%s,%s,band_cell_pressure,MPa,%d,%s\n" % (
+                patient, n, reg, st["n"], ",".join(_g(st[k]) for k in ("mean_a", "mean_b", "diff",
                                                                          "pct", "rms", "r"))))
-        for reg, s in cell_stats.items():
-            f.write("%s,%s,band_cell_pressure,MPa,%d,%s\n" % (
-                patient, reg, s["n"], ",".join(_g(s[k]) for k in ("mean_a", "mean_b", "diff",
-                                                                    "pct", "rms", "r"))))
 
-    L = ["PFJ-FEA comparison - %s   (%s vs %s, knee %s)" % (patient, na, nb, side),
-         "=" * 72,
-         "Curves compared at every degree 0-90 (interpolated). diff = %s - %s." % (nb, na), ""]
+    pct = lambda v: "" if not np.isfinite(v) else "%+.1f%%" % v
+    rr = lambda v: "" if not np.isfinite(v) else "%.3f" % v
+    L = ["PFJ-FEA comparison - %s   (reference: %s; knee %s)" % (patient, ref, side), "=" * 78,
+         "Curves compared at every degree 0-90 (interpolated). Values: mean over 0-90 deg;",
+         "for the other models: % difference from the reference and correlation r.", ""]
     for reg in ("patella", "femur"):
-        L.append("%s" % reg.upper())
-        L.append("  %-16s %11s %11s %9s %8s %9s %6s" % ("metric", "mean " + na[:6],
-                                                       "mean " + nb[:6], "diff", "diff%",
-                                                       "RMS diff", "r"))
-        for s in summary:
-            if s["region"] != reg:
-                continue
-            L.append("  %-16s %11s %11s %9s %8s %9s %6s  %s" % (
-                s["metric"], _g(s["mean_a"]), _g(s["mean_b"]), _g(s["diff"]),
-                "" if not np.isfinite(s["pct"]) else "%.1f%%" % s["pct"], _g(s["rms"]),
-                "" if not np.isfinite(s["r"]) else "%.3f" % s["r"], s["unit"]))
-        cs = cell_stats[reg]
-        L.append("  15-deg band cells (6 bands x 9 cells): pressure r = %s, RMS diff = %s MPa, "
-                 "same cells in contact = %.0f%%" % ("%.3f" % cs["r"] if np.isfinite(cs["r"]) else "-",
-                                                     _g(cs["rms"]), 100 * cs["agree_contact"]))
+        L.append(reg.upper())
+        L.append("  %-12s %10s" % ("metric", ref[:10]) + "".join(" %22s" % n[:22] for n in names[1:]))
+        for key, title, unit in METRICS:
+            line = "  %-12s %10s" % (key, _g(np.nanmean(curves[reg, key][ref])))
+            for n in names[1:]:
+                st = next(x for x in summary if x["model"] == n and x["region"] == reg
+                          and x["metric"] == key)
+                diff = pct(st["pct"]) if unit != "norm" else ("%+.3f" % st["diff"]
+                                                             if np.isfinite(st["diff"]) else "")
+                line += " %22s" % ("%s %s r=%s" % (_g(st["mean_b"]), diff, rr(st["r"])))
+            L.append(line + "  " + unit)
+        line = "  %-23s" % "band cells r / same"
+        for n in names[1:]:
+            cs = cell_stats[n, reg]
+            line += " %22s" % ("r=%s  %.0f%%" % (rr(cs["r"]), 100 * cs["agree_contact"]))
+        L.append(line)
         L.append("")
-    L.append("Femur cells: each model's trochlea grid is built from its own femur mesh and "
-             "contact region (same rules), so femur cells are comparable but not identical "
-             "patches.")
-    L.append("Flexion range: %s %.1f-%.1f deg (%d frames), %s %.1f-%.1f deg (%d frames)"
-             % (na, A.flex.min(), A.flex.max(), len(A.frames),
-                nb, B.flex.min(), B.flex.max(), len(B.frames)))
-    for M in (A, B):
-        r, flip = M.patella_ml_check
+    L.append("Flexion range: " + "; ".join("%s %.1f-%.1f deg" % (n, models[n].flex.min(),
+                                                                 models[n].flex.max())
+                                           for n in names))
+    for n in names:
+        r, flip = models[n].patella_ml_check
         if flip:
             L.append("NOTE: %s patella medial/lateral columns were mirrored in its CSVs and were "
-                     "flipped (patella-femur CoP correlation %.2f)." % (M.label, r))
+                     "flipped (patella-femur CoP correlation %.2f)." % (n, r))
     txt = "\n".join(L)
     with open(os.path.join(out_dir, "compare_%s.txt" % patient), "w") as f:
         f.write(txt + "\n")
     print(txt)
-
     if make_figures:
         _plot_curves(curves, patient, names, side,
                      os.path.join(out_dir, "compare_curves_%s.png" % patient))
-        _plot_bands(A, B, patient, names, os.path.join(out_dir, "compare_bands_%s.png" % patient))
+        _plot_bands(models, patient, names, os.path.join(out_dir, "compare_bands_%s.png" % patient))
     print("  comparison -> %s" % out_dir)
     return summary
 
@@ -182,9 +191,9 @@ def _plot_curves(curves, patient, names, side, path):
     for j, reg in enumerate(("patella", "femur")):
         for i, (key, title, unit) in enumerate(METRICS):
             ax = axs[i, j]
-            ca, cb = curves[reg, key]
-            ax.plot(GRID, ca, color=COL_A, lw=2.0, label=names[0])
-            ax.plot(GRID, cb, color=COL_B, lw=1.4, label=names[1])
+            for k, n in enumerate(names):
+                ax.plot(GRID, curves[reg, key][n], color=PALETTE[k % len(PALETTE)],
+                        lw=2.2 if k == 0 else 1.3, label=n, zorder=1 if k == 0 else 2)
             ax.set_title("%s - %s" % (reg.capitalize(), title), fontsize=8.5, loc="left")
             ax.set_ylabel(unit, fontsize=8)
             ax.tick_params(labelsize=7.5)
@@ -197,33 +206,36 @@ def _plot_curves(curves, patient, names, side, path):
         ax.set_xlabel("Flexion (deg)", fontsize=8)
         ax.set_xlim(0, 90)
     axs[0, 0].legend(fontsize=8, frameon=False)
-    fig.suptitle("%s (knee %s): %s vs %s model" % (patient, side, names[0], names[1]), fontsize=11)
+    fig.suptitle("%s (knee %s): %s" % (patient, side, " vs ".join(names)), fontsize=11)
     fig.tight_layout(rect=(0, 0, 1, 0.98))
     fig.savefig(path, dpi=150)
     plt.close(fig)
 
 
-def _plot_bands(A, B, patient, names, path):
+def _plot_bands(models, patient, names, path):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     keys = [("force", "Force (N)"), ("area", "Area (mm2)"), ("mean_press", "Mean pressure (MPa)"),
             ("p95", "p95 (MPa)")]
-    fig, axs = plt.subplots(2, len(keys), figsize=(13, 5.6))
-    labels = ["%d-%d" % (b["lo"], b["hi"]) for b in A.bands["patella"]]
+    fig, axs = plt.subplots(2, len(keys), figsize=(13 + 1.0 * max(0, len(names) - 2), 5.6))
+    ref = models[names[0]]
+    labels = ["%d-%d" % (b["lo"], b["hi"]) for b in ref.bands["patella"]]
     x = np.arange(len(labels))
+    w = 0.8 / len(names)
     for i, reg in enumerate(("patella", "femur")):
         for j, (k, t) in enumerate(keys):
             ax = axs[i, j]
-            ax.bar(x - 0.2, [b[k] for b in A.bands[reg]], 0.4, color=COL_A, label=names[0])
-            ax.bar(x + 0.2, [b[k] for b in B.bands[reg]], 0.4, color=COL_B, label=names[1])
+            for m, n in enumerate(names):
+                ax.bar(x - 0.4 + w * (m + 0.5), [b[k] for b in models[n].bands[reg]], w,
+                       color=PALETTE[m % len(PALETTE)], label=n)
             ax.set_xticks(x)
             ax.set_xticklabels(labels, fontsize=7.5)
             ax.tick_params(axis="y", labelsize=7.5)
             ax.set_title("%s - %s" % (reg.capitalize(), t), fontsize=9, loc="left")
             ax.grid(axis="y", alpha=0.3, lw=0.5)
     axs[0, 0].legend(fontsize=8, frameon=False)
-    fig.suptitle("%s: 15-degree bands, %s vs %s" % (patient, names[0], names[1]), fontsize=11)
+    fig.suptitle("%s: 15-degree bands, %s" % (patient, " vs ".join(names)), fontsize=11)
     fig.tight_layout(rect=(0, 0, 1, 0.96))
     fig.savefig(path, dpi=150)
     plt.close(fig)

@@ -43,6 +43,7 @@ DEFAULTS = {
                                        # *Transform line of a hand-built model); z = x cross y
     },
     "picking": {},                     # overrides of the point proposals (see pfj/picker.py)
+    "points_source": "folders",        # "folders" (Slicer / picked) or "proposal" (automatic)
     "mesh": {
         "repair_articular": False,     # troubleshooting: `python -m pfj fixsurface <case>` sets it
     },
@@ -86,6 +87,7 @@ DEFAULTS = {
     "variant_defs": {
         "NoTTO": {},
         "TTO": {"soft_tissue": {"tto_anterior_mm": 10.0}},
+        "AutoPoints": {"points_source": "proposal"},   # landmark points = picker proposals
     },
     "results": {"pf_cutoff_mm": 5.0, "group": "", "patient_label": None, "figures": True},
     "sculpt": {"sculpt": "sculpt", "epu": "epu", "processors": 14, "cell_size": 0.8,
