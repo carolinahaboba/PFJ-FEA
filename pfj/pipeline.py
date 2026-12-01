@@ -69,6 +69,10 @@ def build_model(cfg):
     log("  " + fem.summary())
     pat = mesh.load_part(f["patella_mesh"], "patella", repair=rep)
     log("  " + pat.summary())
+    pt = (cfg.get("patella") or {}).get("translate")
+    if pt:
+        pat.xyz = pat.xyz + np.asarray(pt, float)
+        log("  patella translated by %s mm (troubleshooting fix-penetration)" % list(pt))
 
     fem_mass = mass_properties(fem.mass_moments(m["rho_bone"], m["rho_cart"],
                                                 m["bone_shell_thickness"]))
@@ -163,6 +167,7 @@ def write_report(cfg, model, path):
          % (cfg["soft_tissue"]["vi_source"], cfg["soft_tissue"]["vi_ap_shift"],
             cfg["soft_tissue"]["raise_muscle_new"]),
          "VI translated             : %s" % (cfg["soft_tissue"].get("vi_translate") or "no"),
+         "patella translated        : %s" % ((cfg.get("patella") or {}).get("translate") or "no"),
          "articular surface repair  : %s" % ("; ".join(
              "%s removed %d faces" % (k, sum(model[k].surface_fixes.values()))
              for k in ("femur", "patella")) if cfg.get("mesh", {}).get("repair_articular")

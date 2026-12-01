@@ -60,3 +60,146 @@ To switch the repair off again, delete the two lines `mesh:` / `repair_articular
 
 If `fixsurface` reports **0 faces removed** and the error is still there, send the femur
 `.e` file and the `.msg` file to Claude.
+
+---
+
+# The three common reasons a model fails during the run
+
+These tools are **not** part of the normal `build` / `run`. Use them only when a job fails.
+Each command has a `--check-only` option that only looks and changes nothing, so run that
+first.
+
+### Which one is it?
+Abaqus/Explicit stops, and the `.sta` / `.msg` file shows a message like
+`Elements have become excessively distorted` or
+`The ratio of deformation speed to wave speed exceeds 1.0 in at least one element`.
+Abaqus puts the failing elements in an element set (e.g. `ErrElemExcessDistortion`). Open the
+`.odb` in Abaqus/Viewer → *Tools → Display Group → Create → Element sets →
+ErrElem…* to see **where** they are:
+
+| Where the bad elements are | When | Problem | Command |
+|---|---|---|---|
+| femoral cartilage, bottom of the condyles (touching the tibial plane) | usually during "tibia transl" or the squat | 1 | `fix-condyles` |
+| patellar cartilage, or femoral cartilage in the trochlea | during "free pat" or the squat | 2 | `fix-pfcartilage` |
+| patella–femur contact, right at the start (first frames of step 1), patella jumps | step 1 | 3 | `fix-penetration` |
+
+If in doubt, run all three with `--check-only`. Each prints what it finds.
+
+---
+
+## Problem 1 – distorted femoral cartilage at the condyles (tibial plane)
+
+**Why.** The tibia is a rigid plane pushed against the bottom of the femoral condyles. If the
+segmented cartilage surface there is not smooth (steps from the MRI slices, small bumps),
+Sculpt makes badly shaped hexahedra on it. When the plane squeezes them, they collapse and
+Abaqus stops.
+
+**Check:**
+```
+python -m pfj fix-condyles <case> --check-only
+```
+Prints the mesh quality of the femoral cartilage at the condyles: the minimum **scaled
+Jacobian** (1 = perfect cube, below 0.2 = poor, 0 or less = inverted), how many elements are
+below 0.2 / 0.1, and where the worst ones are. For reference, 1389, which runs fine, has a
+minimum of 0.24 and none below 0.2.
+
+**Fix:**
+```
+python -m pfj fix-condyles <case>
+python -m pfj sculpt <case> --new-sculpt-inputs
+python -m pfj build  <case>
+python -m pfj run    <case>
+```
+`fix-condyles` smooths the femoral cartilage STL (`…_FEM-C.stl`) only:
+* in the lowest 8 mm of the cartilage along the femur z axis (the condyles that touch the
+  plane), fading out over 3 mm around that region;
+* only on the articular side. The cartilage–bone side is not moved, so cartilage and bone
+  still fit.
+
+It uses Taubin smoothing, which removes roughness without shrinking the shape. It prints how
+much the surface moved (normally a few hundredths to tenths of a mm). The original STL is
+copied once to `<case>\troubleshoot_backup\`. Then the femur is meshed again from the
+smoothed STL.
+
+Options:
+* `--depth 12`: smooth a taller region (default 8 mm).
+* `--iterations 30`: smooth more (default 10). Running the command again also smooths
+  further.
+
+---
+
+## Problem 2 – distorted elements between patellar and femoral cartilage
+
+**Why.** It is the same mechanism as problem 1, but in the patellofemoral contact: a rough
+patellar cartilage, or a rough trochlea, gives poorly shaped elements that collapse under the
+patellofemoral contact pressure.
+
+**Check:**
+```
+python -m pfj fix-pfcartilage <case> --check-only
+```
+Mesh quality of the whole patellar cartilage and of the femoral cartilage of the trochlea
+(the part in front of the epicondyles).
+
+**Fix:**
+```
+python -m pfj fix-pfcartilage <case>
+python -m pfj sculpt <case> --new-sculpt-inputs
+python -m pfj build  <case>
+python -m pfj run    <case>
+```
+Smooths the articular side of the patellar cartilage STL (`…_PAT-C.stl`) and of the
+trochlear part of the femoral cartilage STL (`…_FEM-C.stl`), the same way as problem 1. The
+originals go to `troubleshoot_backup\`.
+
+Options:
+* `--patella-only`: leave the femur as it is.
+* `--iterations 30`: smooth more.
+
+---
+
+## Problem 3 – patella already inside the femur at the start
+
+**Why.** The patella and femur are placed exactly where they were in the MRI. If the
+segmented patellar cartilage and femoral cartilage overlap there, the model starts with the
+two bodies inside each other. The contact initialization (interference fit) can absorb a
+small overlap. For reference, 1389 starts with 0.26 mm of overlap and runs fine. A larger
+overlap makes Abaqus push the patella out violently at the start, and elements distort or the
+patella flies off.
+
+**Check:**
+```
+python -m pfj fix-penetration <case> --check-only
+```
+Prints how many patellar articular nodes are inside the femoral cartilage, the deepest
+penetration (mm) and where.
+
+**Fix:**
+```
+python -m pfj fix-penetration <case>
+python -m pfj run <case>
+```
+Moves the patella (bone + cartilage, as one piece) along the femur's anterior axis (y) in
+0.05 mm steps until no patellar node is inside the femoral cartilage, plus a 0.1 mm gap
+(`--clearance 0.2` for more). The shift is saved in `<case>\pfj_case.yaml` as
+```
+patella:
+  translate: [x, y, z]
+```
+Then the job is rebuilt. `build_report.txt` shows it ("patella translated"). No remeshing is
+needed. The tendon and VI stay where they are and are still pinned to the patella. To undo:
+delete those two lines from `pfj_case.yaml` and `build` again.
+
+Running `fix-penetration` again starts from the saved shift, and adds to it only if there is
+still some overlap.
+
+---
+
+## Good to know
+* The fixes change the model slightly: the geometry by fractions of a mm, or the patella
+  position by the printed shift. Note it for that patient (it is written in
+  `build_report.txt` and in `pfj_case.yaml` / `troubleshoot_backup\`).
+* If a fix needs very large changes (e.g. the patella has to move > 1–2 mm, or many
+  elements are still below 0.1 after smoothing), the segmentation itself should be corrected
+  in Slicer/Geomagic.
+* The fixes can be combined (e.g. `fix-penetration` after `fix-pfcartilage` + sculpt + build).

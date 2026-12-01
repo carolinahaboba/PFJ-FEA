@@ -169,6 +169,18 @@ then `python -m pfj all <case> --variants HandMatch --cpus 18` and
   discontinuous normals"** – the cartilage mesh has pinched spots at its rim. Run
   `python -m pfj fixsurface <case>` then `python -m pfj run <case>`. Why and what it changes:
   `docs\TROUBLESHOOTING.md`.
+* **Job stops with "excessively distorted" elements, or the patella jumps at the start** –
+  see which elements failed (Abaqus/Viewer, element set `ErrElem…`), then:
+
+  | Problem | Check first (changes nothing) | Fix |
+  |---|---|---|
+  | 1. distorted femoral cartilage at the condyles (tibial plane) | `python -m pfj fix-condyles <case> --check-only` | `python -m pfj fix-condyles <case>` → `sculpt <case> --new-sculpt-inputs` → `build` → `run` |
+  | 2. distorted patellar / trochlear cartilage | `python -m pfj fix-pfcartilage <case> --check-only` | `python -m pfj fix-pfcartilage <case>` → `sculpt <case> --new-sculpt-inputs` → `build` → `run` |
+  | 3. patella inside the femur at the start | `python -m pfj fix-penetration <case> --check-only` | `python -m pfj fix-penetration <case>` → `run` |
+
+  Why they happen and what each fix changes: `docs\TROUBLESHOOTING.md`. Fixes 1–2 smooth the
+  cartilage STL (originals kept in `<case>\troubleshoot_backup\`); fix 3 moves the patella
+  anteriorly (saved in `pfj_case.yaml`).
 * **Other Abaqus error** – send `pfj_out\NoTTO\Job-####.msg` and `.dat`.
 * Anything else – screenshot of the last lines of the Command Prompt.
 

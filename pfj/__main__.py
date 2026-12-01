@@ -10,6 +10,10 @@
   report   tables + figures from existing CSV folders (e.g. older patients), see --help
   fixsurface  troubleshooting: Abaqus "...CARTILAGEART ... complex intersections and/or
            discontinuous normals" error -> rebuild with the articular surface repaired
+  fix-condyles     troubleshooting 1: distorted femoral cartilage at the condyles (plane)
+  fix-pfcartilage  troubleshooting 2: distorted patellar/femoral cartilage elements
+  fix-penetration  troubleshooting 3: patella inside the femur at the start
+                   (all: add --check-only to only look; see docs/TROUBLESHOOTING.md)
   compare  hand-built model vs automated model:  compare <case> --manual "<folder or .odb>"
 
 Options
@@ -276,6 +280,40 @@ def cmd_fixsurface(case, a):
     print("\nNow run the job again:  python -m pfj run <case>   (same --variants if you used them)")
 
 
+def _ts_cfg(case, a):
+    cfg = config.load_case(case)
+    return config.variant_cfg(cfg, variants_of(cfg, a.variants)[0])
+
+
+def cmd_fix_condyles(case, a):
+    """Problem 1: distorted femoral cartilage elements at the condyles (tibial plane)."""
+    from . import troubleshoot
+    troubleshoot.fix_condyles(_ts_cfg(case, a), depth=a.depth, iterations=a.iterations,
+                              check_only=a.check_only)
+
+
+def cmd_fix_pfcartilage(case, a):
+    """Problem 2: distorted elements between patellar and femoral cartilage."""
+    from . import troubleshoot
+    troubleshoot.fix_pfcartilage(_ts_cfg(case, a), iterations=a.iterations,
+                                 femur_region="none" if a.patella_only else "trochlea",
+                                 check_only=a.check_only)
+
+
+def cmd_fix_penetration(case, a):
+    """Problem 3: patellar cartilage inside the femoral cartilage at the start."""
+    from . import troubleshoot
+    t = troubleshoot.fix_penetration(_ts_cfg(case, a), clearance=a.clearance,
+                                     check_only=a.check_only)
+    if t is None:
+        return
+    path = config.set_case_value(case, "patella", "translate", "[%s]" % ", ".join(map(str, t)))
+    print("Saved in %s; rebuilding ..." % path)
+    for v in each_variant(case, a):
+        pipeline.build(v)
+    print("\nCheck qc_model.png, then:  python -m pfj run \"%s\"" % case)
+
+
 def cmd_compare(case, a):
     """Hand-built model (its .odb or its extraction CSVs) vs the automated model."""
     from . import compare
@@ -360,8 +398,9 @@ def cmd_cae(case, a):
 
 COMMANDS = {"build": cmd_build, "run": cmd_run, "post": cmd_post, "sculpt": cmd_sculpt,
             "softtissue": cmd_softtissue, "cae": cmd_cae, "compare": cmd_compare,
-            "fixsurface": cmd_fixsurface}
-NEEDS_SIDE = {"build", "softtissue", "all", "fixsurface"}
+            "fixsurface": cmd_fixsurface, "fix-condyles": cmd_fix_condyles,
+            "fix-pfcartilage": cmd_fix_pfcartilage, "fix-penetration": cmd_fix_penetration}
+NEEDS_SIDE = {"build", "softtissue", "all", "fixsurface", "fix-penetration"}
 
 
 def cmd_report(a):
@@ -390,6 +429,16 @@ def main(argv=None):
                     help="sculpt: rewrite femur/patella .i + .diatom even if they exist")
     ap.add_argument("--skip-extract", action="store_true",
                     help="post: CSVs already exist in pfj_out/<variant>/OUT, only make results")
+    ap.add_argument("--check-only", action="store_true",
+                    help="fix-*: only report (mesh quality / penetration), change nothing")
+    ap.add_argument("--iterations", type=int, default=10,
+                    help="fix-condyles / fix-pfcartilage: smoothing iterations (default 10)")
+    ap.add_argument("--depth", type=float, default=8.0,
+                    help="fix-condyles: mm of distal femoral cartilage smoothed (default 8)")
+    ap.add_argument("--patella-only", action="store_true",
+                    help="fix-pfcartilage: smooth only the patellar cartilage")
+    ap.add_argument("--clearance", type=float, default=0.1,
+                    help="fix-penetration: gap left after moving the patella (mm, default 0.1)")
     ap.add_argument("--manual", help="compare: folder (or .odb) of the hand-built model")
     ap.add_argument("--patient", help="report: patient label")
     ap.add_argument("--group", help="report: group label shown on the figures")

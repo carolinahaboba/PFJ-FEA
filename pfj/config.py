@@ -44,6 +44,9 @@ DEFAULTS = {
     "mesh": {
         "repair_articular": False,     # troubleshooting: `python -m pfj fixsurface <case>` sets it
     },
+    "patella": {
+        "translate": None,             # troubleshooting: [x, y, z] mm, set by fix-penetration
+    },
     "plane": {
         "gap": 0.0,                    # mm between plane and lowest femoral cartilage node
         "half_length": [80.0, 82.5],   # profile extent (mm) behind / in front of the cartilage centre
